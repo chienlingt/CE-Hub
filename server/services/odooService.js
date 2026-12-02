@@ -342,7 +342,7 @@ async function getOrderDetail(odooPickingId, { fallbackPolicy = null } = {}) {
   // 1. Read stock.picking
   const [picking] = await callModel('stock.picking', 'read', [[odooPickingId]], {
     fields: [...new Set(['id', 'name', 'sale_id', 'partner_id', 'scheduled_date', 'move_ids', ...(readyField ? [readyField] : []),
-      ...(fallbackPolicy ? [fallbackPolicy.dateField, fallbackPolicy.sessionField, fallbackPolicy.referenceField] : [])])],
+      ...(fallbackPolicy ? [fallbackPolicy.dateField, fallbackPolicy.sessionField, fallbackPolicy.referenceField].filter(Boolean) : [])])],
   });
   if (!picking) return null;
 
@@ -424,7 +424,7 @@ async function getOrderDetail(odooPickingId, { fallbackPolicy = null } = {}) {
 
   return {
     id:                      picking.id,
-    ...(fallbackPolicy && { fallback_appointment: { date: picking[fallbackPolicy.dateField], session: picking[fallbackPolicy.sessionField], reference: picking[fallbackPolicy.referenceField] } }),
+    ...(fallbackPolicy && { fallback_appointment: { date: picking[fallbackPolicy.dateField], session: picking[fallbackPolicy.sessionField], reference: fallbackPolicy.referenceField ? picking[fallbackPolicy.referenceField] : null } }),
     order_line_model:        ODOO_LINE_MODEL,
     doo_ready:               readyField ? picking[readyField] : false,
     name:                    picking.name,
