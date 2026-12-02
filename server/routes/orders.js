@@ -1680,35 +1680,11 @@ router.post('/:id/apply-parsed', async (req, res) => {
   try {
     const { delivery_address, phone, contact_name, driver_notes } = req.body;
 
-    const order = await prisma.orders.findUnique({
-      where:   { id: req.params.id },
-      include: { customers: true },
-    });
-    if (!order) return res.status(404).json({ error: 'Order not found' });
-
-    // Snapshot original address if not already saved
-    const originalAddress = order.original_delivery_address || order.delivery_address;
-
-    // Update order:
-    //  - delivery_address → remarks address (active address used for delivery)
-    //  - original_delivery_address → SO address (preserved, never overwritten again)
-    //  - remarks_* → parsed values stored for reference
-    const orderUpdate = {
-      updated_at:                new Date(),
-      original_delivery_address: originalAddress,
-      remarks_delivery_address:  delivery_address  || null,
-      remarks_contact_phone:     phone             || null,
-      remarks_contact_name:      contact_name      || null,
-      remarks_driver_notes:      driver_notes      || null,
-    };
-
-    if (delivery_address) orderUpdate.delivery_address = delivery_address;
-    if (driver_notes)     orderUpdate.delivery_notes   = driver_notes;
-
-    await prisma.orders.update({
-      where: { id: req.params.id },
-      data:  orderUpdate,
-    });
+    // delivery_address → remarks address (active); original_delivery_address keeps the Odoo address;
+    // remarks_* store the parsed values. Shared with the parse that runs on sync (FR-01-003).
+    const updated = await require('../services/remarksParseService')
+      .applyParsedRemarks(req.params.id, { delivery_address, phone, contact_name, driver_notes });
+    if (!updated) return res.status(404).json({ error: 'Order not found' });
 
     // NOTE: customers.phone is NOT updated here.
     // remarks_contact_phone is stored separately on the order for the driver's reference.

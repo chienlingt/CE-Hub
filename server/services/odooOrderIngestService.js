@@ -12,6 +12,7 @@ const { assertIncomingLineIdentity, assertStoredLineIdentity } = require('./odoo
 const { saveChangeRequest, approvalBlockers } = require('./odooChangeReviewService');
 const { queueAddress } = require('./routeGeocodeCache');
 const { getOrderAddress } = require('./googleRoutingService');
+const { queueRemarksParse } = require('./remarksParseService');
 
 const IN_MOTION_STATUSES = ['Scheduled', 'Loaded', 'Delivering', 'In Progress', 'Installing', 'Delivered', 'Failed', 'Cancelled', 'Completed'];
 
@@ -138,13 +139,15 @@ async function ingestOrder(payload, db, { createOnly = false, approvedChange = f
     if (salesperson_name)    changes.salesperson_name  = salesperson_name;
     if (salesperson_phone)   changes.salesperson_phone = salesperson_phone;
 
+    // New remarks text means the old parsed result is stale: clear it so the sync parses the new text.
+    const remarksChanged = delivery_remarks && delivery_remarks !== existing.delivery_remarks;
+    if ((addressChanged || remarksChanged) && !approvedChange) {
+      changes.remarks_delivery_address = null;
+      changes.remarks_contact_phone    = null;
+      changes.remarks_contact_name     = null;
+      changes.remarks_driver_notes     = null;
+    }
     if (addressChanged) {
-      if (!approvedChange) {
-        changes.remarks_delivery_address = null;
-        changes.remarks_contact_phone    = null;
-        changes.remarks_contact_name     = null;
-        changes.remarks_driver_notes     = null;
-      }
       const building = await resolveBuilding(delivery_address, delivery_zip, '', db);
       changes.building_id = building.id;
     }
@@ -162,6 +165,7 @@ async function ingestOrder(payload, db, { createOnly = false, approvedChange = f
     const lineResult = await mergeOrderLines(existing.id, order_lines, odoo_order_ref, db, ready);
 
     await queueAddress(getOrderAddress({ ...existing, ...changes }), db);
+    queueRemarksParse(existing.id, !!(delivery_remarks || existing.delivery_remarks));
     return { success: true, action: 'updated', order_id: existing.id, address_changed: !!addressChanged, lines: lineResult };
   }
 
@@ -227,6 +231,7 @@ async function ingestOrder(payload, db, { createOnly = false, approvedChange = f
   }
 
   await queueAddress(getOrderAddress(order), db);
+  queueRemarksParse(order.id, !!delivery_remarks);
   return { success: true, action: 'created', order_id: order.id, ...(replaced && { replaces_order_id: replaced.id }) };
 }
 
