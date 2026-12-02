@@ -79,6 +79,26 @@ async function requestAppointment(payload) {
     return await prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(19761019)`;
     const existing = await tx.orders.findFirst({ where: { odoo_order_ref: payload.name }, include: { order_products: true, customers: true } });
+
+    // A DO the 5 PM fallback imported carries a reference CE Hub built itself. When Odoo later sends its own request for the
+    // SAME date and session while that request is still pending, adopt Odoo's reference instead of refusing it as a second
+    // request. A different date or session still needs the controlled edit workflow. The checks below then run as a retry.
+    const adoptsFallbackRequest = existing && existing.appointment_request_ref !== appointment.request_ref
+      && existing.appointment_status === 'requested' && existing.appointment_requirements?.source === 'odoo_fallback'
+      && existing.requested_appointment_date === appointment.requested_date
+      && existing.requested_appointment_session === appointment.requested_session;
+    if (adoptsFallbackRequest) {
+      const adopted = await tx.orders.update({ where: { id: existing.id }, data: {
+        appointment_request_ref: appointment.request_ref,
+        appointment_requirements: appointment.requirements ?? Prisma.DbNull,
+        delivery_document_requirement: appointment.delivery_document,
+        updated_at: new Date(),
+      } });
+      existing.appointment_request_ref = adopted.appointment_request_ref;
+      existing.appointment_requirements = adopted.appointment_requirements;
+      existing.delivery_document_requirement = adopted.delivery_document_requirement;
+    }
+
     if (existing && existing.appointment_request_ref === appointment.request_ref) {
       const incoming = normalizePreparation(payload.order_lines, payload.doo_ready ?? existing.doo_ready);
       const unchanged = existing.odoo_picking_id === payload.id
