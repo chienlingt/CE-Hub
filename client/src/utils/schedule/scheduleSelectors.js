@@ -647,20 +647,139 @@ function candidateCells(byDay, expectedDateKey) {
 }
 
 /**
+ * What "Plan {date}" would take, mirroring the server's planning run:
+ * movable = open DOs on that date (on a slot, or booked by Odoo for it) that are
+ * not approved; notConfirmed = Odoo DOs whose appointment is still 'requested'
+ * (the run defers them). Rejected/cancelled requests with no slot are skipped.
+ */
+export function selectPlanCount(state, dateKey) {
+  let movable = 0;
+  let notConfirmed = 0;
+  const { orders, slots } = state.entities;
+  for (const id of orders.allIds) {
+    const o = orders.byId[id];
+    if (!['Pending', 'Scheduled'].includes(o.status)) continue;
+    const slot = o.slotId ? slots.byId[o.slotId] : null;
+    if ((slot ? slot.dateKey : o.requestedDateKey) !== dateKey) continue;
+    if (slot && (o.assignmentStatus === 'approved' || slot.departedAt)) continue;
+    if (o.fromOdoo && o.appointmentStatus === 'requested') { notConfirmed += 1; continue; }
+    if (o.fromOdoo && !slot && ['rejected', 'cancelled'].includes(o.appointmentStatus)) continue;
+    movable += 1;
+  }
+  return { movable, notConfirmed };
+}
+
+/** order id -> why the latest planning run left it out (later dates win). */
+export function selectDeferrals(state) {
+  const out = {};
+  const byDate = state.planStatus ?? {};
+  for (const dateKey of Object.keys(byDate).sort()) {
+    for (const [orderId, d] of Object.entries(byDate[dateKey]?.deferrals ?? {})) out[orderId] = { ...d, dateKey };
+  }
+  return out;
+}
+
+/**
+ * Dates from `fromDateKey` on with warnings (advance check from D+2, the real
+ * run up to D+1), soonest first: the Board's date chips.
+ * @returns {{dateKey: string, count: number, source: 'forecast'|'run'}[]}
+ */
+export function selectWarningDates(state, fromDateKey) {
+  return Object.entries(state.planStatus ?? {})
+    .filter(([dateKey, s]) => dateKey >= fromDateKey && s?.warnings > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dateKey, s]) => ({ dateKey, count: s.warnings, source: s.warningSource }));
+}
+
+/**
+ * The open date's warnings for the banner, one line per DO, or null.
+ * Lines whose DO is no longer loaded still show (by order id).
+ */
+export function selectDateWarnings(state, dateKey) {
+  const s = state.planStatus?.[dateKey];
+  if (!s?.warnings) return null;
+  const items = (s.warningList ?? []).map((w) => {
+    const order = state.entities.orders.byId[w.orderId];
+    return {
+      orderId: w.orderId,
+      doNo: order?.doNo ?? w.orderId.slice(0, 8),
+      loaded: Boolean(order),
+      window: w.windowId ? windowLabel(w.windowId) : null,
+      text: deferralText(w).replace(/^Not placed by the planning run: /, ''),
+      detail: w.detail,
+    };
+  });
+  return { source: s.warningSource, count: s.warnings, items };
+}
+
+/** "Plan" line text for a deferral: reason, then the suggested session if any. */
+export function deferralText(d) {
+  if (!d) return null;
+  const suggestion = d.suggestedDateKey
+    ? ` · try ${weekdayLabel(d.suggestedDateKey)} ${format(parseDateKey(d.suggestedDateKey), 'dd/MM')}${d.suggestedWindowId ? ` ${windowLabel(d.suggestedWindowId)}` : ''}`
+    : '';
+  return `Not placed by the planning run: ${d.label}${suggestion}`;
+}
+
+/**
+ * Odoo appointment state of a tray DO (B.1 Stage A), or null when it has none
+ * worth showing:
+ *   held      'requested' — the booking-time check hit a CE Hub data problem;
+ *             an admin confirms (or rejects) it before it can be planned
+ *   rejected  CE Hub turned the session down; Odoo books another one
+ */
+export function appointmentHold(order) {
+  if (!order?.fromOdoo) return null;
+  if (order.appointmentStatus === 'requested') {
+    const failed = order.appointmentCheck?.failed ?? [];
+    return {
+      kind: 'held',
+      text: failed.length
+        ? `Appointment on hold: ${failed.map(f => f.label).join('; ')}`
+        : 'Appointment awaiting confirmation',
+      title: failed.map(f => (f.detail ? `${f.label} — ${f.detail}` : f.label)).join('\n') || null,
+    };
+  }
+  if (order.appointmentStatus === 'rejected') {
+    return {
+      kind: 'rejected',
+      text: 'Appointment rejected — waiting for Odoo to book another session',
+      title: order.appointmentMessage ?? null,
+    };
+  }
+  return null;
+}
+
+/**
  * The unscheduled panel: DOs grouped by Odoo's expected date, earliest first —
  * overdue ones together on top, those without a date last. Each carries one
- * reason line and up to two suggested cells.
+ * reason line and up to two suggested cells. An Odoo DO whose appointment is
+ * held or rejected carries that instead (no cells: it cannot be planned yet),
+ * and a DO the last planning run left out carries the run's reason.
  */
 export function selectUnscheduledPanel(state, cache = {}) {
   const c = fillCache(state, cache);
   const today = todayLocalDateKey();
   const blocks = selectTrayBlocks(state);
   const byDay = candidateCellsByDay(state, c);
+  const deferrals = selectDeferrals(state);
 
   const entries = blocks.map((block) => {
     const order = state.entities.orders.byId[block.orderId];
     let reason;
     const suggestions = [];
+    const hold = appointmentHold(order);
+    const deferral = deferrals[order.id] ?? null;
+
+    if (hold) {
+      return {
+        block,
+        reason: { tone: hold.kind, text: hold.text, title: hold.title },
+        suggestions,
+        held: hold.kind === 'held',
+        deferral: null,
+      };
+    }
 
     if (block.state === 'rejected') {
       reason = { tone: 'rejected', text: block.reason ?? 'Rejected' };
@@ -684,7 +803,7 @@ export function selectUnscheduledPanel(state, cache = {}) {
         ? { tone: 'ok', text: 'Can be placed' }
         : { tone: 'blocked', text: first?.label ?? order.unscheduledReason ?? issueLabel(ISSUE.NO_AVAILABLE_SLOT) };
     }
-    return { block, reason, suggestions };
+    return { block, reason, suggestions, held: false, deferral: deferral && { ...deferral, text: deferralText(deferral) } };
   });
 
   const groups = [];

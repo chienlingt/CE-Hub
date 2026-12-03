@@ -21,6 +21,8 @@ import UndoToast from './UndoToast';
 import DropConfirm from './DropConfirm';
 import { BoardContext } from './BoardContext';
 import RejectReasonModal from '../approval/RejectReasonModal';
+import ConfirmAppointmentModal from './ConfirmAppointmentModal';
+import PlanWarningsBanner from './PlanWarningsBanner';
 
 import SlideOver from '../../../common/SlideOver';
 import Modal from '../../../common/Modal';
@@ -32,6 +34,7 @@ import { longDateLabel } from '../../../../utils/schedule/weekRange';
 import { windowLabel, getSlotWindowId } from '../../../../utils/schedule/slotWindows';
 import {
   fillCache, selectBoardMatrix, selectUnscheduledPanel, selectDropVerdict, selectOrderDetail,
+  selectWarningDates, selectDateWarnings,
   selectLorryDetail, selectMoveTargets, selectSlotLaneVM, selectDropTarget, effectiveSlotId,
   resolveSlot, isNewSlotId,
 } from '../../../../utils/schedule/scheduleSelectors';
@@ -53,6 +56,8 @@ export default function TodayBoard({
   const [result, setResult] = useState(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [rejectingId, setRejectingId] = useState(null);   // DO whose ✗ was clicked, awaiting a reason
+  const [confirmingApptId, setConfirmingApptId] = useState(null);   // held Odoo appointment to confirm
+  const [rejectingApptId, setRejectingApptId] = useState(null);     // held Odoo appointment to reject
   const [pendingDrop, setPendingDrop] = useState(null);   // { orderId, slotId } awaiting confirmation
 
   // One grouping pass per store change, shared by every selector below.
@@ -158,7 +163,7 @@ export default function TodayBoard({
       if (res.rejected.length) {
         setResult({ type: 'error', title: 'Placed, but not approved', message: res.rejected.map(r => r.message).join(' ') });
       } else {
-        setToast({ message: `${state.entities.orders.byId[orderId]?.doNo ?? 'DO'} placed and confirmed for the warehouse.`, undo: null });
+        setToast({ message: `${state.entities.orders.byId[orderId]?.doNo ?? 'DO'} placed and its trip approved.`, undo: null });
       }
     }
     setBusy(false);
@@ -181,7 +186,7 @@ export default function TodayBoard({
     if (res.rejected.length) {
       setResult({ type: 'error', title: 'Some DOs were not approved', message: res.rejected.map(r => r.message).join(' ') });
     } else {
-      setToast({ message: `${res.applied.length} DO${res.applied.length === 1 ? '' : 's'} confirmed for the warehouse.`, undo: null });
+      setToast({ message: `${res.applied.length} trip DO${res.applied.length === 1 ? '' : 's'} approved for the warehouse.`, undo: null });
     }
   }, [actions]);
 
@@ -196,6 +201,31 @@ export default function TodayBoard({
       setToast({ message: `${state.entities.orders.byId[orderId]?.doNo ?? 'DO'} rejected and returned to the unscheduled list.`, undo: null });
     }
   }, [actions, setParams, state.entities.orders.byId]);
+
+  // A held Odoo appointment (booking-time check hit a data problem).
+  const confirmAppointment = useCallback(async (orderId, note) => {
+    setBusy(true);
+    try {
+      await actions.confirmAppointment(orderId, note);
+      setToast({ message: `${state.entities.orders.byId[orderId]?.doNo ?? 'DO'} appointment confirmed to Odoo.`, undo: null });
+    } catch (err) {
+      setResult({ type: 'error', title: 'Appointment not confirmed', message: err?.message ?? String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }, [actions, state.entities.orders.byId]);
+
+  const rejectAppointment = useCallback(async (orderId, reason) => {
+    setBusy(true);
+    const res = await actions.rejectOrders([orderId], reason);
+    setBusy(false);
+    if (res.rejected.length) {
+      setResult({ type: 'error', title: 'Rejection failed', message: res.rejected.map(r => r.message).join(' ') });
+    } else {
+      setToast({ message: `${state.entities.orders.byId[orderId]?.doNo ?? 'DO'} appointment rejected; Odoo books another session.`, undo: null });
+      actions.refresh();
+    }
+  }, [actions, state.entities.orders.byId]);
 
   // --- drawers --------------------------------------------------------------
   const openOrder = useCallback(id => setParams({ order: id, lorry: null, slot: null }), [setParams]);
@@ -225,6 +255,11 @@ export default function TodayBoard({
 
   const today = todayLocalDateKey();
 
+  // Planning warnings: chips for upcoming dates, banner for the open one.
+  const warningDates = useMemo(() => selectWarningDates(state, today), [state, today]);
+  const dateWarnings = useMemo(() => selectDateWarnings(state, dateKey), [state, dateKey]);
+
+
   return (
     <BoardContext.Provider value={boardContext}>
       <ScheduleDndContext
@@ -248,7 +283,12 @@ export default function TodayBoard({
             canEdit={canEdit}
             onApproveAll={() => setConfirmAll(true)}
             approveSlot={approveSlot}
+            warningDates={warningDates}
           />
+
+          <div className="mt-2">
+            <PlanWarningsBanner warnings={dateWarnings} dateKey={dateKey} onOpenOrder={openOrder} />
+          </div>
 
           <BoardLegend />
 
@@ -275,6 +315,8 @@ export default function TodayBoard({
                   setParams({ date: s.dateKey, order: null, lorry: null, slot: null });
                   setPendingDrop({ orderId, slotId: s.slotId });
                 }}
+                onConfirmAppointment={setConfirmingApptId}
+                onRejectAppointment={setRejectingApptId}
               />
             )}
           </div>
@@ -321,8 +363,9 @@ export default function TodayBoard({
           Approve {matrix.pendingOrderIds.length} pending DO{matrix.pendingOrderIds.length === 1 ? '' : 's'}?
         </h2>
         <p className="mt-1 text-xs text-gray-600">
-          For {longDateLabel(dateKey)}. This confirms them for the warehouse and writes back to Odoo.
-          Approved DOs lock on the Board; an approval can be undone from the Approval tab.
+          For {longDateLabel(dateKey)}. This approves their trips for the warehouse and sends the lorry and
+          crew to Odoo (the date and session were confirmed at booking). Approved DOs lock on the Board; an
+          approval can be undone from the Approval tab.
         </p>
         <ul className="mt-3 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-md border border-gray-200 text-xs">
           {pendingList.map(d => (
@@ -344,6 +387,24 @@ export default function TodayBoard({
           </Button>
         </div>
       </Modal>
+
+      <ConfirmAppointmentModal
+        order={confirmingApptId ? state.entities.orders.byId[confirmingApptId] : null}
+        busy={busy}
+        onCancel={() => setConfirmingApptId(null)}
+        onConfirm={async (note) => { const id = confirmingApptId; setConfirmingApptId(null); await confirmAppointment(id, note); }}
+      />
+
+      <RejectReasonModal
+        open={Boolean(rejectingApptId)}
+        orderCount={1}
+        busy={busy}
+        title={`Reject appointment for ${state.entities.orders.byId[rejectingApptId]?.doNo ?? 'DO'}`}
+        description="Odoo is told CE Hub cannot take this session, with this reason, so the salesperson can book another one."
+        confirmLabel="Reject appointment"
+        onCancel={() => setRejectingApptId(null)}
+        onConfirm={async (reason) => { const id = rejectingApptId; setRejectingApptId(null); await rejectAppointment(id, reason); }}
+      />
 
       <RejectReasonModal
         open={Boolean(rejectingId)}

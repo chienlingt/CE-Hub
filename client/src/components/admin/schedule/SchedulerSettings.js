@@ -283,7 +283,7 @@ function SettingsInner() {
         <div className="min-w-0 space-y-3">
           <ConfigImpactPreview before={impact?.before} after={impact?.after} />
 
-          <Section icon={Clock} title="Planning cutoff and auto-run" description="When the daily plan is compiled.">
+          <Section icon={Clock} title="Planning cutoff and daily run" description="When tomorrow's trips are planned.">
             <label className="block">
               <span className="block text-xs font-medium text-gray-700">Cutoff time</span>
               <input
@@ -299,8 +299,8 @@ function SettingsInner() {
               {errors.planningCutoff && <span role="alert" className="mt-0.5 block text-[11px] text-red-600">Cutoff {errors.planningCutoff}</span>}
             </label>
             <BufferField
-              label="Run the auto-scheduler after the cutoff by"
-              hint="Lets late orders for tomorrow arrive before the schedule is built."
+              label="Run the planning after the cutoff by"
+              hint="Lets the 5 PM Odoo sync and late bookings for tomorrow arrive first."
               value={working.planningRunOffsetMinutes}
               onChange={v => patch('planningRunOffsetMinutes', v)}
               {...range('planning_run_offset_minutes', [0, 240])}
@@ -309,7 +309,8 @@ function SettingsInner() {
               error={errors.planningRunOffsetMinutes}
             />
             <p className="text-xs text-gray-700">
-              Auto-run: daily at <span className="font-semibold tabular-nums">{runAt ?? '—'}</span> (Kuala Lumpur)
+              Daily run at <span className="font-semibold tabular-nums">{runAt ?? '—'}</span> (Kuala Lumpur): plans
+              tomorrow&apos;s trips, then the advance check for the 6 days after. Later bookings: &ldquo;Plan&rdquo; on the Board.
             </p>
             <label className="flex items-center gap-2 text-xs text-gray-700">
               <input
@@ -318,7 +319,7 @@ function SettingsInner() {
                 disabled={disabled}
                 onChange={e => patch('autoEnabled', e.target.checked)}
               />
-              Run the auto-scheduler automatically
+              Plan tomorrow automatically every day
             </label>
           </Section>
 

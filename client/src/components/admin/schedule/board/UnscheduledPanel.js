@@ -5,20 +5,45 @@ import { useBoard } from './BoardContext';
 import { FOCUS_RING } from '../../../common/tokens';
 
 const REASON_TONE = {
+  held: 'font-medium text-amber-700',
   rejected: 'font-medium text-red-700',
   ok: 'font-medium text-green-700',
   blocked: 'text-gray-600',
 };
 
-function Entry({ entry, canDrag, onSuggest }) {
+function Entry({ entry, canDrag, onSuggest, onConfirmAppointment, onRejectAppointment }) {
   const { canEdit } = useBoard();
-  const { block, reason, suggestions } = entry;
+  const { block, reason, suggestions, held, deferral } = entry;
   return (
     <li className="min-w-0">
-      <DoBlock block={block} canDrag={canDrag} width="w-full" />
-      <p className={`mt-0.5 truncate text-[11px] ${REASON_TONE[reason.tone]}`} title={reason.text}>
+      <DoBlock block={block} canDrag={canDrag && !held} width="w-full" />
+      <p className={`mt-0.5 truncate text-[11px] ${REASON_TONE[reason.tone]}`} title={reason.title || reason.text}>
         {reason.tone === 'rejected' ? '✕ ' : ''}{reason.text}
       </p>
+      {deferral?.text && (
+        <p className="truncate text-[11px] text-amber-700" title={deferral.detail ? `${deferral.text}\n${deferral.detail}` : deferral.text}>
+          {deferral.text}
+        </p>
+      )}
+      {/* A held appointment is decided here; it cannot be planned until then. */}
+      {canEdit && held && (
+        <div className="mt-0.5 flex gap-1">
+          <button
+            type="button"
+            onClick={() => onConfirmAppointment(block.orderId)}
+            className={`flex-1 truncate rounded border border-green-300 bg-green-50 px-1 py-px text-[10px] font-medium text-green-800 hover:bg-green-100 ${FOCUS_RING}`}
+          >
+            Confirm appointment
+          </button>
+          <button
+            type="button"
+            onClick={() => onRejectAppointment(block.orderId)}
+            className={`truncate rounded border border-red-300 bg-red-50 px-1 py-px text-[10px] font-medium text-red-800 hover:bg-red-100 ${FOCUS_RING}`}
+          >
+            Reject
+          </button>
+        </div>
+      )}
       {/* Suggestions are actions, so view-only users do not get them. */}
       {canEdit && suggestions.length > 0 && (
         <div className="mt-0.5 flex flex-col gap-0.5">
@@ -38,7 +63,7 @@ function Entry({ entry, canDrag, onSuggest }) {
   );
 }
 
-function Groups({ panel, dateKey, canDrag, onJump, onSuggest }) {
+function Groups({ panel, dateKey, canDrag, onJump, onSuggest, onConfirmAppointment, onRejectAppointment }) {
   if (!panel.count) {
     return <p className="px-3 py-6 text-center text-xs text-gray-500">Every DO has a slot.</p>;
   }
@@ -66,7 +91,10 @@ function Groups({ panel, dateKey, canDrag, onJump, onSuggest }) {
         </h3>
         <ul className="grid grid-cols-2 gap-x-1.5 gap-y-2">
           {group.entries.map(entry => (
-            <Entry key={entry.block.orderId} entry={entry} canDrag={canDrag} onSuggest={onSuggest} />
+            <Entry
+              key={entry.block.orderId} entry={entry} canDrag={canDrag} onSuggest={onSuggest}
+              onConfirmAppointment={onConfirmAppointment} onRejectAppointment={onRejectAppointment}
+            />
           ))}
         </ul>
       </section>
@@ -80,7 +108,9 @@ function Groups({ panel, dateKey, canDrag, onJump, onSuggest }) {
  * beside the grid without a backdrop, so blocks drag straight onto cells and
  * the panel stays open for the next one. Full screen on a phone, no dragging.
  */
-export default function UnscheduledPanel({ panel, dateKey, onClose, onJump, onSuggest }) {
+export default function UnscheduledPanel({
+  panel, dateKey, onClose, onJump, onSuggest, onConfirmAppointment = () => {}, onRejectAppointment = () => {},
+}) {
   const { canEdit } = useBoard();
 
   const header = (
@@ -107,7 +137,10 @@ export default function UnscheduledPanel({ panel, dateKey, onClose, onJump, onSu
       >
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Groups panel={panel} dateKey={dateKey} canDrag onJump={onJump} onSuggest={onSuggest} />
+          <Groups
+            panel={panel} dateKey={dateKey} canDrag onJump={onJump} onSuggest={onSuggest}
+            onConfirmAppointment={onConfirmAppointment} onRejectAppointment={onRejectAppointment}
+          />
         </div>
       </aside>
 
@@ -115,7 +148,10 @@ export default function UnscheduledPanel({ panel, dateKey, onClose, onJump, onSu
       <div role="dialog" aria-label="Unscheduled DOs" className="fixed inset-0 z-40 flex flex-col bg-white sm:hidden">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Groups panel={panel} dateKey={dateKey} canDrag={false} onJump={(d) => { onJump(d); onClose(); }} onSuggest={onSuggest} />
+          <Groups
+            panel={panel} dateKey={dateKey} canDrag={false} onJump={(d) => { onJump(d); onClose(); }} onSuggest={onSuggest}
+            onConfirmAppointment={onConfirmAppointment} onRejectAppointment={onRejectAppointment}
+          />
         </div>
       </div>
     </>

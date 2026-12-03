@@ -92,6 +92,59 @@ export function recommendationFromServer(data = {}) {
   };
 }
 
+/** POST /api/scheduler/plan body -> what the Board's run summary shows. */
+export function planRunFromServer(data = {}) {
+  return {
+    dateKey: data.date ?? null,
+    placed: data.assigned ?? 0,
+    deferred: data.deferred ?? 0,
+    notConfirmed: data.not_confirmed ?? 0,
+    notes: Array.isArray(data.notes) ? data.notes : [],
+  };
+}
+
+const deferralFromServer = d => ({
+  orderId: d.order_id,
+  code: d.code,
+  label: d.label,
+  detail: d.detail ?? null,
+  windowId: SESSION_WINDOW[d.session] ?? null,
+  suggestedDateKey: d.suggested_date ?? null,
+  suggestedWindowId: SESSION_WINDOW[d.suggested_session] ?? null,
+});
+
+/**
+ * GET /api/scheduler/plan/status `dates` -> per date: the last real run, its
+ * deferrals keyed by order id, and the date's warnings (from D+2 the advance
+ * check, up to D+1 the real run) as a list.
+ */
+export function planStatusFromServer(dates = {}) {
+  const out = {};
+  for (const [dateKey, entry] of Object.entries(dates ?? {})) {
+    const run = entry?.last_run ?? null;
+    const deferrals = {};
+    for (const d of entry?.deferrals ?? []) {
+      const { orderId, ...rest } = deferralFromServer(d);
+      deferrals[orderId] = rest;
+    }
+    out[dateKey] = {
+      lastRun: run && {
+        trigger: run.trigger,
+        finishedAt: run.finished_at ?? null,
+        placed: run.placed ?? 0,
+        deferred: run.deferred ?? 0,
+        notConfirmed: run.not_confirmed ?? 0,
+        notes: run.notes ?? [],
+      },
+      deferrals,
+      warningSource: entry?.warning_source ?? null,
+      warnings: entry?.warnings ?? 0,
+      warningList: (entry?.warning_deferrals ?? []).map(deferralFromServer),
+    };
+  }
+  return out;
+}
+
 const unwrap = (result) => (Array.isArray(result) ? result : (result?.data ?? []));
 
 /** A failed collection fetch degrades to empty rather than blanking the screen. */
@@ -222,20 +275,6 @@ export const liveScheduleGateway = {
     return { applied, rejected };
   },
 
-  async runAutoSchedule() {
-    const { ok, data } = await rawRequest('scheduler/run', { method: 'POST' });
-    if (!ok) {
-      throw new Error(data?.error || 'The scheduler run failed.');
-    }
-    const results = data?.results ?? {};
-    return {
-      runId: `run-${Date.now()}`,
-      scheduled: results.scheduled ?? 0,
-      unscheduled: results.unscheduled ?? 0,
-      warnings: Array.isArray(results.warnings) ? results.warnings : [],
-    };
-  },
-
   // POST /api/time-slots passes its body straight to prisma.time_slots.create.
   async createSlot({ dateKey, start, end, truckId, teamId = null }) {
     const { ok, data } = await rawRequest('time-slots', {
@@ -303,6 +342,34 @@ export const liveScheduleGateway = {
       throw new Error(fieldMsg || data?.details || data?.error || 'Could not get a recommendation.');
     }
     return recommendationFromServer(data);
+  },
+
+  // B.1 planning run for one date (admin session). Commits straight away.
+  async planDate(dateKey) {
+    const { ok, status, data } = await rawRequest('scheduler/plan', { method: 'POST', body: { date: dateKey } });
+    if (!ok) {
+      if (status === 401 || status === 403) throw new Error('Planning needs an Admin login; sign in again as an Admin.');
+      throw requestError(status, data, 'The planning run failed.');
+    }
+    return planRunFromServer(data);
+  },
+
+  async planStatus(from, to) {
+    const { ok, status, data } = await rawRequest(`scheduler/plan/status?${new URLSearchParams({ from, to })}`);
+    if (!ok) throw requestError(status, data, 'Could not load the planning status.');
+    return planStatusFromServer(data.dates);
+  },
+
+  // An Odoo appointment held by the booking-time checks (data problem).
+  async confirmAppointment(orderId, note = '') {
+    const { ok, status, data } = await rawRequest(`orders/${encodeURIComponent(orderId)}/confirm-appointment`, {
+      method: 'POST', body: { note },
+    });
+    if (!ok) {
+      if (status === 401 || status === 403) throw new Error('Confirming an appointment needs an Admin login.');
+      throw requestError(status, data, 'Could not confirm the appointment.');
+    }
+    return data.order;
   },
 
   async approveOrders(orderIds = []) {
