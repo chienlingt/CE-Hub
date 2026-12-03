@@ -7,6 +7,7 @@
 const prisma = require('../prismaClient');
 const { APPOINTMENT_SESSIONS, sessionForWindow } = require('./odooAppointmentSessions');
 const { fleetClosed } = require('./fleetAvailabilitySpec');
+const { bookingWindow } = require('./slotRecommendSpec');
 
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 90;
@@ -61,11 +62,15 @@ function closedSessions(slots) {
 }
 
 /**
- * A session is unavailable when its slots are all closed, or when block-offs
- * (B.4 Fleet Availability) leave no truck free. Only that yes/no leaves this
+ * A session is unavailable when its slots are all closed, when block-offs
+ * (B.4 Fleet Availability) leave no truck free, or when it already holds
+ * max_dos_per_slot DOs (counted as slotRecommendSpec.bookingWindow counts them,
+ * so the feed and the booking-time check agree). Only that yes/no leaves this
  * module: no counts or reasons (FRD v1.2 §12).
+ * @param {Map<string, number>} [args.booked] 'date|session' -> DOs taking it
+ * @param {number} [args.cap] max DOs per date + session (no cap when absent)
  */
-function buildAvailability({ now, days = DEFAULT_DAYS, slots = [], trucks = [], blockoffs = [] }) {
+function buildAvailability({ now, days = DEFAULT_DAYS, slots = [], trucks = [], blockoffs = [], booked = new Map(), cap = Infinity }) {
   const { first, last } = dateRange(now, days);
   const closed = closedSessions(slots);
   const dates = [];
@@ -76,7 +81,8 @@ function buildAvailability({ now, days = DEFAULT_DAYS, slots = [], trucks = [], 
         session,
         start,
         end,
-        available: !closed.has(`${date}|${session}`) && !fleetClosed(trucks, date, session, blockoffs),
+        available: !closed.has(`${date}|${session}`) && !fleetClosed(trucks, date, session, blockoffs)
+          && (booked.get(`${date}|${session}`) ?? 0) < cap,
       })),
     });
   }
@@ -90,7 +96,8 @@ function buildAvailability({ now, days = DEFAULT_DAYS, slots = [], trucks = [], 
 
 async function getAvailability({ days = DEFAULT_DAYS, now = new Date() } = {}) {
   const { first, last } = dateRange(now, days);
-  const [slots, trucks, blockoffs] = await Promise.all([
+  const { getSchedulerSettings } = require('./schedulerSettings');
+  const [slots, trucks, blockoffs, orders, settings] = await Promise.all([
     prisma.time_slots.findMany({
       where: { date: { gte: first, lte: last } },
       select: { date: true, time_window_start: true, available_flag: true, slot_status: true },
@@ -99,8 +106,28 @@ async function getAvailability({ days = DEFAULT_DAYS, now = new Date() } = {}) {
     prisma.resource_blockoffs.findMany({
       where: { start_date: { lte: new Date(`${last}T00:00:00Z`) }, end_date: { gte: new Date(`${first}T00:00:00Z`) } },
     }),
+    prisma.orders.findMany({
+      where: {
+        OR: [
+          { time_slots: { date: { gte: first, lte: last } } },
+          { time_slot_id: null, requested_appointment_date: { gte: first, lte: last } },
+        ],
+      },
+      select: {
+        order_status: true, appointment_status: true,
+        requested_appointment_date: true, requested_appointment_session: true,
+        time_slots: { select: { date: true, time_window_start: true, slot_status: true } },
+      },
+    }),
+    getSchedulerSettings(),
   ]);
-  return buildAvailability({ now, days, slots, trucks, blockoffs });
+  const booked = new Map();
+  for (const order of orders) {
+    const w = bookingWindow(order, { from: first, to: last });
+    if (w) booked.set(`${w.date}|${w.session}`, (booked.get(`${w.date}|${w.session}`) ?? 0) + 1);
+  }
+  const cap = Number(settings.max_dos_per_slot) || Infinity;
+  return buildAvailability({ now, days, slots, trucks, blockoffs, booked, cap });
 }
 
 module.exports = { DEFAULT_DAYS, MAX_DAYS, dateRange, parseDays, closedSessions, buildAvailability, getAvailability };

@@ -6,9 +6,12 @@
 //
 // Steps
 //   1. Load settings, crews, block-offs and the date's DOs:
-//        movable  booked by Odoo with no slot yet, or 'assigned' (not approved)
-//                 on one of the date's slots and not started
+//        movable  Odoo DOs whose appointment is confirmed (Stage A) and non-Odoo
+//                 DOs, with no slot yet or 'assigned' (not approved) on one of
+//                 the date's slots and not started
 //        fixed    approved (or already under way) on a team's trip; they stay
+//        not confirmed  Odoo DOs still 'requested': never placed, taken off any
+//                 unapproved trip, and recorded as NOT_CONFIRMED deferrals
 //   2. Describe each DO: service minutes, installer need, volume, coordinates
 //   3. Per session: B.2 groups nearby DOs, B.1 packs them into team trips
 //   4. Dry run stops here (estimated travel only, nothing written)
@@ -82,28 +85,35 @@ async function loadDateOrders(db, date) {
 
   const movable = [];
   const fixed = [];
+  const notConfirmed = [];
   for (const o of rows) {
     if (CLOSED_ORDER.test(o.order_status ?? '')) continue;
     const slot = o.time_slots;
     const session = slot ? sessionForWindow(slot.time_window_start) : o.requested_appointment_session;
     if (!plan.SESSIONS.includes(session)) continue;
     const started = slot?.departed_at || !MOVABLE_STATUS.includes(o.order_status ?? 'Pending');
-    if (slot && (o.assignment_status === 'approved' || started)) fixed.push({ order: o, session });
-    else movable.push({ order: o, session });
+    if (slot && (o.assignment_status === 'approved' || started)) { fixed.push({ order: o, session }); continue; }
+    if (o.odoo_order_ref) {
+      if (o.appointment_status === 'requested') { notConfirmed.push({ order: o, session }); continue; }
+      // A rejected or cancelled request left on its old date is not a booking.
+      if (['rejected', 'cancelled'].includes(o.appointment_status)) continue;
+    }
+    movable.push({ order: o, session });
   }
-  return { movable, fixed };
+  return { movable, fixed, notConfirmed };
 }
 
 // ------------------------------------------------------------------ 2. describe
 
-async function describeOrders(db, entries, settings) {
+async function describeOrders(db, entries, settings, { estimateOnly = false } = {}) {
   const service = await serviceMinutesForOrders(entries.map(e => e.order), { settings, db });
   const out = [];
   for (const { order, session } of entries) {
     let coords = null;
     try {
       // B.2 converts addresses (shared geocode cache, Google when missing).
-      coords = await routing.resolveOrderCoords(order);
+      // The advance check reads the cache only; B.2's geocode queue fills it.
+      coords = estimateOnly ? await routing.getCachedOrderCoords(order) : await routing.resolveOrderCoords(order);
     } catch { coords = null; }
     const s = service.get(order.id);
     out.push({
@@ -131,10 +141,13 @@ async function warehouseCoords(settings) {
 
 // ------------------------------------------------------------------ 3. per session
 
-async function planSession({ session, date, orders, fixedOrders, crews, warehouse, settings }) {
+async function planSession({ session, date, orders, fixedOrders, crews, warehouse, settings, estimateOnly = false }) {
   const located = orders.filter(o => o.coords);
   let groups = [];
-  if (located.length > 1) {
+  if (located.length > 1 && estimateOnly) {
+    // Advance check: no Google, straight-line groups within nearby_km.
+    groups = plan.groupByStraightLine(located, Number(settings.nearby_km) || 10);
+  } else if (located.length > 1) {
     // B.2 proposes nearby groups by predicted road time at the session start.
     const departure = klDateTime(date, APPOINTMENT_SESSIONS[session][0]).getTime();
     const clusters = await routing.groupNearbyOrders(
@@ -299,8 +312,9 @@ async function suggestAlternatives(db, { date, leftovers, described, crews, sett
   const out = new Map();
   for (const l of leftovers) {
     const d = byId.get(l.order_id);
-    // Another date does not fix an address nobody can find.
-    if (!d || l.code === plan.REASON.ADDRESS_NOT_LOCATED) continue;
+    // Another date does not fix an address nobody can find, or an appointment
+    // nobody has confirmed (the admin confirms or rejects it instead).
+    if (!d || l.code === plan.REASON.ADDRESS_NOT_LOCATED || l.code === plan.REASON.NOT_CONFIRMED) continue;
     const windows = recommend.evaluateWindows({
       dates, settings,
       job: { service_minutes: d.service_minutes, requires_installer: d.requires_installer, volume_cm3: d.volume_cm3 },
@@ -321,10 +335,15 @@ async function suggestAlternatives(db, { date, leftovers, described, crews, sett
  * @param {object} args
  * @param {string} args.date        YYYY-MM-DD to plan
  * @param {boolean} [args.dryRun]   preview only: nothing written, travel estimated
- * @param {'cron'|'manual'} [args.trigger]
+ * @param {'cron'|'manual'|'catchup'|'forecast'} [args.trigger]  'forecast' = advance check
  * @param {string} [args.createdBy] employee id
+ * @param {string[]} [args.notes]  caveats kept in the summary (e.g. a late start)
  */
-async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy = null, db = prisma } = {}) {
+async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy = null, notes = [], db = prisma } = {}) {
+  // The advance check is a dry run that is recorded (its leftovers are the
+  // Board's warnings) and uses estimates only: no Google calls at all.
+  const forecast = trigger === 'forecast';
+  if (forecast) dryRun = true;
   if (!dryRun) {
     const running = await db.planning_runs.findFirst({
       where: { plan_date: date, status: 'running', dry_run: false, started_at: { gte: new Date(Date.now() - 15 * 60 * 1000) } },
@@ -332,15 +351,15 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     });
     if (running) throw new PlanningError(`A planning run for ${date} is already in progress.`, 'RUN_IN_PROGRESS', 409);
   }
-  const run = dryRun ? null : await db.planning_runs.create({
-    data: { plan_date: date, trigger, dry_run: false, status: 'running', created_by: createdBy },
+  const run = dryRun && !forecast ? null : await db.planning_runs.create({
+    data: { plan_date: date, trigger, dry_run: dryRun, status: 'running', created_by: createdBy },
     select: { id: true },
   });
 
   try {
     // Step 1. Load.
     const settings = await getSchedulerSettings();
-    const [{ movable, fixed }, allCrews, blockoffs, warehouse] = await Promise.all([
+    const [{ movable, fixed, notConfirmed }, allCrews, blockoffs, warehouse] = await Promise.all([
       loadDateOrders(db, date),
       loadCrews(db),
       loadRows(db, { from: date, to: date }),
@@ -348,7 +367,7 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     ]);
 
     // Step 2. Describe every DO (movable and fixed: fixed ones use up trip time).
-    const described = await describeOrders(db, [...movable, ...fixed], settings);
+    const described = await describeOrders(db, [...movable, ...fixed], settings, { estimateOnly: forecast });
     const movableIds = new Set(movable.map(m => m.order.id));
     const movableDescribed = described.filter(d => movableIds.has(d.id));
     const fixedDescribed = described.filter(d => !movableIds.has(d.id));
@@ -361,12 +380,19 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
         session, date, settings, warehouse, crews,
         orders: movableDescribed.filter(d => d.session === session),
         fixedOrders: fixedDescribed.filter(d => d.session === session),
+        estimateOnly: forecast,
       });
       sessionPlans.push({ session, crews, result });
     }
 
     let trips = sessionPlans.flatMap(p => p.result.trips.map(t => ({ ...t, session: p.session })));
-    let leftovers = sessionPlans.flatMap(p => p.result.leftovers.map(l => ({ ...l, session: p.session })));
+    let leftovers = [
+      ...notConfirmed.map(n => ({
+        order_id: n.order.id, session: n.session, code: plan.REASON.NOT_CONFIRMED,
+        detail: n.order.appointment_check?.failed?.map(f => f.label).join('; ') || plan.REASON_LABELS.NOT_CONFIRMED,
+      })),
+      ...sessionPlans.flatMap(p => p.result.leftovers.map(l => ({ ...l, session: p.session }))),
+    ];
     let routing_results = [];
 
     if (!dryRun) {
@@ -375,7 +401,9 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
         .filter(d => d.raw.time_slots?.delivery_team_id)
         .map(d => [`${d.raw.time_slots.delivery_team_id}|${d.session}`, d.raw.time_slots.id]));
       trips = await commitTrips(db, {
-        date, sessionPlans, movableIds: [...movableIds], fixedSlotByCrewSession,
+        date, sessionPlans, fixedSlotByCrewSession,
+        // Unconfirmed DOs are never placed, so commit takes them off any trip.
+        movableIds: [...movableIds, ...notConfirmed.map(n => n.order.id)],
         serviceById: new Map(described.map(d => [d.id, d.service_minutes])),
       });
 
@@ -398,12 +426,17 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     });
 
     const crewName = new Map(allCrews.map(c => [c.id, { name: c.name, plate: c.truck?.plate_no ?? null }]));
-    const refById = new Map(described.map(d => [d.id, d.ref]));
+    const refById = new Map([
+      ...notConfirmed.map(n => [n.order.id, n.order.odoo_order_ref || n.order.id.slice(0, 8)]),
+      ...described.map(d => [d.id, d.ref]),
+    ]);
     const summary = {
       date,
       dry_run: dryRun,
       booked: movable.length,
       fixed: fixed.length,
+      not_confirmed: notConfirmed.length,
+      notes,
       assigned: trips.reduce((s, t) => s + t.order_ids.length, 0),
       deferred: leftovers.length,
       trips: trips.map(t => ({
@@ -440,8 +473,12 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
           })),
         }),
         db.planning_runs.update({ where: { id: run.id }, data: { status: 'completed', finished_at: new Date(), summary } }),
-        db.scheduler_config.updateMany({ where: { singleton: true }, data: { last_run_at: new Date() } }),
+        ...(dryRun ? [] : [db.scheduler_config.updateMany({ where: { singleton: true }, data: { last_run_at: new Date() } })]),
       ]);
+      // Only the newest advance check per date is kept (deferrals cascade).
+      if (forecast) {
+        await db.planning_runs.deleteMany({ where: { plan_date: date, trigger: 'forecast', NOT: { id: run.id } } });
+      }
     }
     return { run_id: run?.id ?? null, ...summary };
   } catch (err) {
@@ -465,4 +502,92 @@ async function listRuns({ date = null, limit = 20, db = prisma } = {}) {
   });
 }
 
-module.exports = { runPlanning, listRuns, PlanningError, loadDateOrders };
+const FORECAST_FROM = 2;  // D+2 ...
+const FORECAST_TO = 7;    // ... D+7: D+1 is the real 18:00 run
+
+const klDateKey = (now, days = 0) => new Date(now.getTime() + 8 * 3600 * 1000 + days * 86400000).toISOString().slice(0, 10);
+
+/**
+ * Advance check: an estimate-only dry run for each of D+2..D+7 (KL). Writes no
+ * trips; each date's leftovers become that date's warnings on the Board. One
+ * date failing does not stop the rest.
+ * @returns {Promise<Array<{date, deferred?, error?}>>}
+ */
+async function runForecast({ now = new Date(), db = prisma } = {}) {
+  const out = [];
+  for (let d = FORECAST_FROM; d <= FORECAST_TO; d += 1) {
+    const date = klDateKey(now, d);
+    try {
+      const r = await runPlanning({ date, trigger: 'forecast', db });
+      out.push({ date, deferred: r.deferred });
+    } catch (err) {
+      console.error(`[Forecast] ${date}:`, err.message);
+      out.push({ date, error: err.message });
+    }
+  }
+  return out;
+}
+
+/**
+ * Per date in [from, to]: the latest completed, committed run and the DOs it
+ * could not place. The Board shows the run line under "Plan {date}" and the
+ * deferral reason + suggestion in the unscheduled panel. Dates with no run
+ * are left out.
+ * @returns {Promise<Record<string, {last_run, deferrals}>>}
+ */
+async function planStatus({ from, to, now = new Date(), db = prisma } = {}) {
+  const runs = await db.planning_runs.findMany({
+    where: {
+      plan_date: { gte: from, lte: to }, status: 'completed',
+      OR: [{ dry_run: false }, { trigger: 'forecast' }],
+    },
+    orderBy: { started_at: 'desc' },
+    select: { id: true, plan_date: true, trigger: true, dry_run: true, started_at: true, finished_at: true, summary: true },
+  });
+  const latest = new Map();
+  const latestForecast = new Map();
+  for (const run of runs) {
+    const into = run.dry_run ? latestForecast : latest;
+    if (!into.has(run.plan_date)) into.set(run.plan_date, run);
+  }
+  const ids = [...latest.values(), ...latestForecast.values()].map(r => r.id);
+  const deferrals = ids.length ? await db.planning_run_deferrals.findMany({ where: { run_id: { in: ids } } }) : [];
+  const deferralsOf = run => (run ? deferrals.filter(d => d.run_id === run.id).map(d => ({
+    order_id: d.order_id,
+    session: d.session,
+    code: d.reason_code,
+    label: plan.REASON_LABELS[d.reason_code] ?? d.reason_code,
+    detail: d.reason_detail,
+    suggested_date: d.suggested_date,
+    suggested_session: d.suggested_session,
+  })) : []);
+
+  // Warnings: from D+2 on, the advance check; up to D+1, the real run.
+  const forecastFrom = klDateKey(now, FORECAST_FROM);
+  const out = {};
+  for (const date of new Set([...latest.keys(), ...latestForecast.keys()])) {
+    const run = latest.get(date) ?? null;
+    const check = latestForecast.get(date) ?? null;
+    const warningRun = date >= forecastFrom ? check : run;
+    const warnings = deferralsOf(warningRun);
+    out[date] = {
+      last_run: run && {
+        id: run.id,
+        trigger: run.trigger,
+        finished_at: run.finished_at,
+        placed: run.summary?.assigned ?? 0,
+        deferred: run.summary?.deferred ?? 0,
+        not_confirmed: run.summary?.not_confirmed ?? 0,
+        notes: run.summary?.notes ?? [],
+      },
+      deferrals: deferralsOf(run),
+      forecast: check && { finished_at: check.finished_at, deferred: check.summary?.deferred ?? 0 },
+      warning_source: warningRun ? (warningRun.dry_run ? 'forecast' : 'run') : null,
+      warnings: warnings.length,
+      warning_deferrals: warnings,
+    };
+  }
+  return out;
+}
+
+module.exports = { runPlanning, runForecast, listRuns, planStatus, PlanningError, loadDateOrders, ORDER_INCLUDE };
