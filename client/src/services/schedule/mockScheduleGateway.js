@@ -88,6 +88,9 @@ function cloneOrders(entities) {
   };
 }
 
+// Runs recorded by planDate, per date (planStatus shape).
+let mockPlanStatus = {};
+
 export const mockScheduleGateway = {
   async loadSnapshot({ startDateKey, scenario } = {}) {
     await delay();
@@ -155,54 +158,6 @@ export const mockScheduleGateway = {
 
     state.snapshot = { ...state.snapshot, entities };
     return { applied, rejected };
-  },
-
-  async runAutoSchedule() {
-    await delay();
-    if (!state) return { runId: 'mock-run', scheduled: 0, unscheduled: 0, warnings: [] };
-
-    const entities = cloneOrders(state.snapshot.entities);
-    const slotIds = entities.slots.allIds;
-    let scheduled = 0;
-
-    // Place unassigned orders into the emptiest scheduled slots. Deliberately
-    // naive: this stands in for the engine, it is not a second implementation
-    // of it. B.1's real allocation stays on the server.
-    const counts = {};
-    for (const id of entities.orders.allIds) {
-      const o = entities.orders.byId[id];
-      if (o.slotId) counts[o.slotId] = (counts[o.slotId] ?? 0) + 1;
-    }
-
-    const openSlots = slotIds
-      .filter(id => entities.slots.byId[id].status === 'scheduled')
-      .sort((a, b) => (counts[a] ?? 0) - (counts[b] ?? 0));
-
-    for (const id of entities.orders.allIds) {
-      const order = entities.orders.byId[id];
-      if (order.slotId) continue;
-      // Leave a remainder unscheduled: the proposal's point is that an
-      // infeasible plan is never committed silently, so the panel needs content.
-      if (scheduled >= Math.floor(openSlots.length * 0.4)) break;
-      const target = openSlots[scheduled % openSlots.length];
-      entities.orders.byId[id] = {
-        ...order, slotId: target, status: 'Scheduled', assignmentStatus: 'assigned',
-      };
-      scheduled += 1;
-    }
-
-    const unscheduled = entities.orders.allIds
-      .filter(id => !entities.orders.byId[id].slotId).length;
-
-    state.snapshot = { ...state.snapshot, entities };
-    return {
-      runId: `mock-${Date.now()}`,
-      scheduled,
-      unscheduled,
-      warnings: unscheduled
-        ? [`${unscheduled} order(s) could not be placed — see Exceptions for the reason.`]
-        : [],
-    };
   },
 
   async createSlot({ dateKey, start, end, truckId, teamId = null }) {
@@ -291,6 +246,36 @@ export const mockScheduleGateway = {
     };
   },
 
+  // Stands in for the server's planning run: records the run so the Board's
+  // run line and panel have something to show. Places nothing itself.
+  async planDate(dateKey) {
+    await delay();
+    const deferred = state
+      ? state.snapshot.entities.orders.allIds.filter(id => !state.snapshot.entities.orders.byId[id].slotId).length
+      : 0;
+    mockPlanStatus[dateKey] = {
+      lastRun: { trigger: 'manual', finishedAt: new Date().toISOString(), placed: 0, deferred, notConfirmed: 0, notes: [] },
+      deferrals: {},
+    };
+    return { dateKey, placed: 0, deferred, notConfirmed: 0, notes: ['Mock data: the planning run happens on the server.'] };
+  },
+
+  async planStatus(from, to) {
+    await delay();
+    return Object.fromEntries(Object.entries(mockPlanStatus).filter(([d]) => d >= from && d <= to));
+  },
+
+  async confirmAppointment(orderId) {
+    await delay();
+    const order = state?.snapshot.entities.orders.byId[orderId];
+    if (!order) throw new Error('Order no longer exists.');
+    if (order.appointmentStatus !== 'requested') throw new Error('Only a requested appointment can be confirmed.');
+    const entities = cloneOrders(state.snapshot.entities);
+    entities.orders.byId[orderId] = { ...order, appointmentStatus: 'confirmed' };
+    state.snapshot = { ...state.snapshot, entities };
+    return entities.orders.byId[orderId];
+  },
+
   async approveOrders(orderIds = []) {
     await delay();
     return setAssignmentStatus(orderIds, 'approved');
@@ -309,6 +294,7 @@ export const mockScheduleGateway = {
   /** Test/demo helper — forget the mutable copy so the scenario rebuilds. */
   __reset() {
     state = null;
+    mockPlanStatus = {};
     commitCounter = 0;
   },
 };

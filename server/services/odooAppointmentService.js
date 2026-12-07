@@ -2,9 +2,9 @@
 //
 // FRD INT-03/04/05 — Confirm Appointment from the Odoo DOO — and INT-11 —
 // Request Edit / Cancel Appointment. Confirmation is asynchronous: the request
-// is stored here, and the confirmed / rejected / cancelled result is sent back
-// through the outbox when a CE Hub admin approves, rejects or undoes the slot
-// assignment (routes/orders.js). Edit/cancel requests reuse odoo_change_requests
+// is stored here, then appointmentCheckService confirms it at once when the
+// booking-time hard checks pass; otherwise it waits for an admin to confirm or
+// reject it (routes/orders.js). Results go back to Odoo through the outbox. Edit/cancel requests reuse odoo_change_requests
 // so they are reviewed in the existing Sync Monitor.
 
 const { Prisma } = require('@prisma/client');
@@ -76,7 +76,7 @@ async function requestAppointment(payload) {
 
     assertIncomingLineIdentity(payload);
     normalizePreparation(payload.order_lines, payload.doo_ready === true);
-    return await prisma.$transaction(async tx => {
+    const stored = await prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(19761019)`;
     const existing = await tx.orders.findFirst({ where: { odoo_order_ref: payload.name }, include: { order_products: true, customers: true } });
 
@@ -161,6 +161,14 @@ async function requestAppointment(payload) {
       ...(result.request_id && { request_id: result.request_id, review_status: result.review_status }),
     };
     }, { timeout: 20000 });
+
+    // Stage A: confirm the requested date + session now when the hard checks
+    // pass. Odoo still gets 'pending' here and learns the outcome via the
+    // outbox. A DO whose data change awaits review is left for the admin.
+    if (stored?.success && stored.action === 'appointment_requested') {
+      await require('./appointmentCheckService').autoConfirmAppointment(stored.order_id, stored.request_ref);
+    }
+    return stored;
   } catch (error) {
     return asResult(error);
   }
@@ -277,7 +285,7 @@ async function startNextAttempt(tx, order) {
 
 async function finishAppointmentDecision(reviewed, effect) {
   if (effect.previousSlotId) {
-    const { updateTimeslotResources } = require('./scheduler');
+    const { updateTimeslotResources } = require('./slotResources');
     await updateTimeslotResources(effect.previousSlotId)
       .catch(e => console.error('[OdooAppointment] Slot resources not refreshed:', e.message));
   }

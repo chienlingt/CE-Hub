@@ -30,6 +30,7 @@ const SPEED_KMH = 30;
 
 // Why a DO was left over. Ordered roughly by when the run finds out.
 const REASON = {
+  NOT_CONFIRMED: 'NOT_CONFIRMED',
   ADDRESS_NOT_LOCATED: 'ADDRESS_NOT_LOCATED',
   ACCESS_HOURS: 'ACCESS_HOURS',
   VISIT_TOO_LONG: 'VISIT_TOO_LONG',
@@ -41,6 +42,7 @@ const REASON = {
 };
 
 const REASON_LABELS = {
+  NOT_CONFIRMED: 'Appointment not confirmed yet',
   ADDRESS_NOT_LOCATED: 'Address could not be located',
   ACCESS_HOURS: 'Building access hours do not fit this session',
   VISIT_TOO_LONG: 'Visit plus travel is longer than the session',
@@ -277,6 +279,29 @@ function packSession({ session, orders = [], groups = [], crews = [], fixed = {}
  * @param {string[]} movable                         DO ids this run placed on the trip
  * @returns {string|null}
  */
+/**
+ * Estimate-only stand-in for B.2's groupNearbyOrders (advance check, dry
+ * runs): no Google. Greedy: the first ungrouped DO seeds a group, and every
+ * other ungrouped DO within nearbyKm of the seed in a straight line joins it.
+ * Measuring from the seed (not chaining neighbour to neighbour) keeps a group
+ * within 2 x nearbyKm across, so it cannot sprawl over the whole city.
+ * @param {Array<{id, coords}>} orders  located DOs, in a stable order
+ * @returns {string[][]} groups of ids, every DO in exactly one group
+ */
+function groupByStraightLine(orders = [], nearbyKm = 10) {
+  const left = orders.filter(o => o.coords);
+  const groups = [];
+  while (left.length) {
+    const seed = left.shift();
+    const group = [seed.id];
+    for (let i = left.length - 1; i >= 0; i -= 1) {
+      if (haversineKm(seed.coords, left[i].coords) <= nearbyKm) group.push(left.splice(i, 1)[0].id);
+    }
+    groups.push([group[0], ...group.slice(1).reverse()]);
+  }
+  return groups;
+}
+
 function dropForRoute(issues = [], movable = []) {
   const blamed = issues.filter(i => movable.includes(i.order_id));
   if (!blamed.length) return null;
@@ -293,4 +318,5 @@ module.exports = {
   tripFits,
   packSession,
   dropForRoute,
+  groupByStraightLine,
 };

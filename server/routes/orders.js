@@ -6,7 +6,7 @@ const { requireReviewAdmin } = require('../middleware/odooApprovalAuth');
 const prisma = require('../prismaClient');
 const { expandUnits } = require('../services/orderProductUnits');
 const { extractBuildingName, normalizeBuildingName } = require('../utils/addressParser');
-const { scheduleOrders, updateTimeslotResources } = require('../services/scheduler');
+const { updateTimeslotResources } = require('../services/slotResources');
 const { releaseSlotAssignment } = require('../services/slotRelease');
 const dayjs = require('dayjs');
 const { getCoordinatesFromAddress, calculateRoute } = require('../services/routingService');
@@ -1698,7 +1698,49 @@ router.post('/:id/apply-parsed', async (req, res) => {
   }
 });
 
-// POST /:id/approve — Admin approves DO assignment and writes back to Odoo (A1.5)
+// POST /:id/confirm-appointment — Admin confirms a requested Odoo appointment
+// (date + session) that the booking-time checks did not pass, or that arrived
+// before they ran. No trip is needed: team, truck and route come from the
+// planning run and its trip approval. Odoo hears 'confirmed' with the date.
+router.post('/:id/confirm-appointment', require('../middleware/odooApprovalAuth').requireReviewAdmin, async (req, res) => {
+  try {
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 2000) : '';
+    const order = await prisma.orders.findUnique({ where: { id: req.params.id } });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (!order.odoo_order_ref) return res.status(400).json({ error: 'Only Odoo DOs have an appointment to confirm.' });
+    if (order.appointment_status !== 'requested') {
+      return res.status(409).json({ error: `The appointment is ${order.appointment_status || 'not requested'}; only a requested appointment can be confirmed.`, code: 'APPOINTMENT_NOT_REQUESTED' });
+    }
+    if (!['Pending', 'Scheduled'].includes(order.order_status)) return res.status(409).json({ error: `Cannot confirm — order is already ${order.order_status}.` });
+
+    const updated = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(19761019)`;
+      const current = await tx.orders.findUnique({ where: { id: order.id }, select: { appointment_status: true, appointment_request_ref: true } });
+      if (current?.appointment_status !== 'requested' || current.appointment_request_ref !== order.appointment_request_ref) {
+        throw Object.assign(new Error('Order changed; reload before deciding.'), { statusCode: 409 });
+      }
+      const changed = await tx.orders.update({
+        where: { id: order.id },
+        data: {
+          appointment_status: 'confirmed', appointment_confirmed_at: new Date(), appointment_message: null,
+          appointment_check: { ...(order.appointment_check && typeof order.appointment_check === 'object' ? order.appointment_check : {}),
+            confirmed_by: req.reviewAdmin?.id ?? null, override_note: note || null },
+          updated_at: new Date(),
+        },
+      });
+      await require('../services/odooAppointmentOutbox').queueResult(tx, changed, 'confirmed', `admin:${order.appointment_request_ref || ''}:${new Date().toISOString()}`);
+      return changed;
+    });
+    res.json({ success: true, order: updated });
+  } catch (err) {
+    console.error('POST /api/orders/:id/confirm-appointment error', err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Failed to confirm appointment' });
+  }
+});
+
+// POST /:id/approve — Admin approves the DO's trip (team, truck, slot). For an
+// Odoo DO the appointment must already be confirmed (Stage A); approval then
+// sends the trip details to Odoo as a second 'confirmed' result.
 router.post('/:id/approve', require('../middleware/odooApprovalAuth').requireReviewAdmin, async (req, res) => {
   try {
     const order = await prisma.orders.findUnique({
@@ -1717,7 +1759,10 @@ router.post('/:id/approve', require('../middleware/odooApprovalAuth').requireRev
     if (!['Pending', 'Scheduled'].includes(order.order_status)) return res.status(409).json({ error: 'Cannot confirm after delivery has started.' });
     if (order.assignment_status === 'approved') return res.json({ success: true, order });
     if (!order.scheduled_start_date_time || !order.scheduled_end_date_time) return res.status(409).json({ error: 'The assigned slot must have confirmed start and end times.' });
-    // Mark assignment as approved — this is the CE Hub appointment confirmation.
+    if (order.odoo_order_ref && order.appointment_status !== 'confirmed') {
+      return res.status(409).json({ error: 'Confirm the appointment before approving the trip.', code: 'APPOINTMENT_NOT_CONFIRMED' });
+    }
+    // Approve the trip. The appointment (date + session) was confirmed earlier.
     const updated = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(19761019)`;
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id}::uuid FOR UPDATE`;
@@ -1730,16 +1775,14 @@ router.post('/:id/approve', require('../middleware/odooApprovalAuth').requireRev
       data:  {
         assignment_status: 'approved',
         order_status:      order.order_status === 'Pending' ? 'Scheduled' : order.order_status,
-        ...(order.odoo_order_ref && { appointment_status: 'confirmed', appointment_confirmed_at: new Date(), appointment_message: null }),
         updated_at:        new Date(),
       },
       });
-      await require('../services/odooAppointmentOutbox').queueResult(tx, changed, 'confirmed', new Date().toISOString());
+      await require('../services/odooAppointmentOutbox').queueResult(tx, changed, 'confirmed', `trip:${order.time_slot_id}:${new Date().toISOString()}`);
       return changed;
     });
 
-    // Confirmed appointment back to the Odoo DO (FRD INT-04). Replaces the old
-    // inline A1.5 sale.order write; the DO (stock.picking) is the integration record.
+    // Trip details back to the Odoo DO (FRD INT-04) through the outbox.
 
     res.json({ success: true, order: updated });
   } catch (err) {
@@ -1748,8 +1791,9 @@ router.post('/:id/approve', require('../middleware/odooApprovalAuth').requireRev
   }
 });
 
-// POST /:id/unapprove — Admin undoes an approval; the DO returns to awaiting approval
-// in its slot. Only while the order has not started delivery. Does not touch Odoo.
+// POST /:id/unapprove — Admin undoes a trip approval; the DO returns to awaiting
+// approval in its slot. Only while the order has not started delivery. The
+// appointment stays confirmed; Odoo gets it again with the trip details cleared.
 router.post('/:id/unapprove', require('../middleware/odooApprovalAuth').requireReviewAdmin, async (req, res) => {
   try {
     const order = await prisma.orders.findUnique({ where: { id: req.params.id } });
@@ -1773,14 +1817,14 @@ router.post('/:id/unapprove', require('../middleware/odooApprovalAuth').requireR
       where: { id: req.params.id },
       data:  {
         assignment_status: 'assigned',
-        ...(order.odoo_order_ref && { appointment_status: 'cancelled', appointment_confirmed_at: null, appointment_message: 'CE Hub undid the appointment approval.' }),
         updated_at: new Date(),
       },
       });
-      await require('../services/odooAppointmentOutbox').queueResult(tx, changed, 'cancelled', new Date().toISOString());
+      if (changed.appointment_status === 'confirmed') {
+        await require('../services/odooAppointmentOutbox').queueResult(tx, changed, 'confirmed', `untrip:${order.time_slot_id}:${new Date().toISOString()}`);
+      }
       return changed;
     });
-    // Tell Odoo the confirmation is cancelled (FRD §05 confirmation status).
 
     res.json({ success: true, order: updated });
   } catch (err) {
@@ -1790,8 +1834,9 @@ router.post('/:id/unapprove', require('../middleware/odooApprovalAuth').requireR
 });
 
 // POST /:id/reject-appointment — Admin rejects the requested appointment (FRD
-// INT-04 "rejected"). Only before approval; the DO leaves its slot and goes back
-// to Pending, and Odoo keeps the appointment unconfirmed for correction/retry.
+// INT-04 "rejected"). Only while it is still 'requested'; a confirmed one is
+// changed through Odoo's Request Edit Appointment (INT-11). The DO leaves any
+// slot and goes back to Pending; Odoo keeps it unconfirmed for correction/retry.
 router.post('/:id/reject-appointment', require('../middleware/odooApprovalAuth').requireReviewAdmin, async (req, res) => {
   try {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
@@ -1803,6 +1848,9 @@ router.post('/:id/reject-appointment', require('../middleware/odooApprovalAuth')
     if (!order) return res.status(404).json({ error: 'Order not found' });
     if (order.assignment_status === 'approved') {
       return res.status(409).json({ error: 'Order is already approved. Undo the approval first.' });
+    }
+    if (order.odoo_order_ref && order.appointment_status !== 'requested') {
+      return res.status(409).json({ error: 'Only a requested appointment can be rejected. A confirmed one is changed through Request Edit Appointment in Odoo.', code: 'APPOINTMENT_NOT_REQUESTED' });
     }
     if (!['Pending', 'Scheduled'].includes(order.order_status)) {
       return res.status(409).json({ error: `Cannot reject — order is already ${order.order_status}.` });

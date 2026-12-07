@@ -40,7 +40,6 @@ export const initialScheduleState = {
     lastResult: null,      // { applied: [], rejected: [] }
   },
 
-  autoRun: null,           // { runId, scheduled, unscheduled, warnings, at }
 };
 
 export const ACTIONS = {
@@ -56,8 +55,8 @@ export const ACTIONS = {
   COMMIT_RESULT:  'COMMIT_RESULT',
   PATCH_CONFIG:   'PATCH_CONFIG',
   SET_APPROVAL:   'SET_APPROVAL',
-  APPLY_AUTO_RUN: 'APPLY_AUTO_RUN',
   ADD_SLOT:       'ADD_SLOT',
+  SET_PLAN_STATUS: 'SET_PLAN_STATUS',
 };
 
 /**
@@ -213,8 +212,9 @@ export function scheduleReducer(state, action) {
       };
     }
 
-    case ACTIONS.APPLY_AUTO_RUN:
-      return { ...state, autoRun: { ...action.payload, at: new Date().toISOString() } };
+    // Latest planning run per date and the DOs it deferred (gateway.planStatus).
+    case ACTIONS.SET_PLAN_STATUS:
+      return { ...state, planStatus: action.payload ?? {} };
 
     default:
       return state;

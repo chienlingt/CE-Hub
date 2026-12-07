@@ -14,7 +14,7 @@ import React, {
 import { useSearchParams } from 'react-router-dom';
 import { getScheduleGateway } from '../../../services/schedule';
 import { scheduleReducer, initialScheduleState, ACTIONS } from './scheduleReducer';
-import { buildWorkingRange, startOfWorkWeek } from '../../../utils/schedule/weekRange';
+import { buildWorkingRange, startOfWorkWeek, addDays } from '../../../utils/schedule/weekRange';
 import { todayLocalDateKey } from '../../../utils/dateKey';
 
 const ScheduleStateContext = createContext(null);
@@ -70,6 +70,12 @@ export function ScheduleProvider({ children, anchorDateKey = null }) {
         type: merge ? ACTIONS.MERGE_SNAPSHOT : ACTIONS.LOAD_SUCCESS,
         payload: { ...snapshot, range: snapshot.range ?? range, source },
       });
+      // Run lines, deferral reasons and warnings; the Board works without
+      // them. Through a week past today, so the advance check's dates show.
+      const weekAhead = addDays(todayLocalDateKey(), 8);
+      gateway.planStatus(range.startDateKey, range.endDateKey > weekAhead ? range.endDateKey : weekAhead)
+        .then(status => dispatch({ type: ACTIONS.SET_PLAN_STATUS, payload: status }))
+        .catch(err => console.warn('[schedule] plan status unavailable:', err?.message ?? err));
     } catch (err) {
       dispatch({ type: ACTIONS.LOAD_ERROR, payload: { message: err?.message ?? String(err) } });
     }
@@ -135,11 +141,18 @@ export function ScheduleProvider({ children, anchorDateKey = null }) {
       return config;
     },
 
-    runAutoSchedule: async () => {
-      const result = await gateway.runAutoSchedule();
-      dispatch({ type: ACTIONS.APPLY_AUTO_RUN, payload: result });
+    /** B.1 planning run for one date (commits), then reloads the week. */
+    planDate: async (dateKey) => {
+      const result = await gateway.planDate(dateKey);
       await load({ merge: true });
       return result;
+    },
+
+    /** Confirms an Odoo appointment held by the booking-time checks. */
+    confirmAppointment: async (orderId, note = '') => {
+      const order = await gateway.confirmAppointment(orderId, note);
+      await load({ merge: true });
+      return order;
     },
 
     /** Creates a lorry's slot in a window; resolves to the slot id. */

@@ -291,7 +291,16 @@ async function buildAppointmentPayload(orderId, confirmationStatus, db = prisma)
 
   const confirmed = confirmationStatus === 'confirmed';
   const slot = order.time_slots;
-  const crew = confirmed ? resolveCrew(slot) : {};
+  // Stage A (booking) confirms only the date + session; the trip (slot, times,
+  // crew) is added once the planning run's trip is approved (Stage B), and
+  // cleared again when that approval is undone.
+  const withTrip = confirmed && Boolean(slot) && order.assignment_status === 'approved';
+  const crew = withTrip ? resolveCrew(slot) : {};
+  const confirmedDate = !confirmed ? null
+    : withTrip ? slot.date : (order.requested_appointment_date || slot?.date || null);
+  const confirmedSession = !confirmed ? null
+    : withTrip ? sessionForWindow(slot.time_window_start)
+      : (order.requested_appointment_session || sessionForWindow(slot?.time_window_start) || null);
   const orderLines = confirmed
     ? order.order_products.map(item => ({ order_line_id: item.odoo_line_id, confirmed_quantity: item.quantity }))
     : [];
@@ -304,11 +313,11 @@ async function buildAppointmentPayload(orderId, confirmationStatus, db = prisma)
     confirmation_status:      confirmationStatus,
     attempt_no:               attemptNumber(order),
     attempt_ref:              attemptRef(order.id, attemptNumber(order)),
-    slot_ref:                 confirmed ? order.time_slot_id : null,
-    confirmed_date:           confirmed ? slot?.date || null : null,
-    confirmed_session:        confirmed ? sessionForWindow(slot?.time_window_start) : null,
-    scheduled_start:          confirmed ? toMytIso(order.scheduled_start_date_time) : null,
-    scheduled_end:            confirmed ? toMytIso(order.scheduled_end_date_time) : null,
+    slot_ref:                 withTrip ? order.time_slot_id : null,
+    confirmed_date:           confirmedDate || null,
+    confirmed_session:        confirmedSession || null,
+    scheduled_start:          withTrip ? toMytIso(order.scheduled_start_date_time) : null,
+    scheduled_end:            withTrip ? toMytIso(order.scheduled_end_date_time) : null,
     order_line_model:         ODOO_LINE_MODEL,
     order_lines:              orderLines,
     confirmed_quantity_total: confirmed ? orderLines.reduce((sum, line) => sum + (line.confirmed_quantity || 0), 0) : null,

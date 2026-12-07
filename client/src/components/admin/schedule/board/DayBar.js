@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Search, CheckCheck, CalendarDays } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, CheckCheck, CalendarDays, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import Button from '../../../common/Button';
 import { FOCUS_RING } from '../../../common/tokens';
@@ -13,6 +13,7 @@ import { addDays, parseDateKey } from '../../../../utils/schedule/weekRange';
  */
 export default function DayBar({
   dateKey, query, onQuery, onDate, pendingCount, busy, onApproveAll, canEdit, approveSlot = null,
+  warningDates = [],
 }) {
   const pickerRef = useRef(null);
   const d = parseDateKey(dateKey);
@@ -66,6 +67,34 @@ export default function DayBar({
           className="pointer-events-none absolute bottom-0 left-1/2 h-0 w-0 opacity-0"
         />
       </div>
+
+      {/* Dates with warnings (advance check / last run): one chip each, opens the day. */}
+      {warningDates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1" aria-label="Dates with warnings">
+          {warningDates.map(w => {
+            const wd = parseDateKey(w.dateKey);
+            const day = wd ? format(wd, 'EEE d/M') : w.dateKey;
+            const current = w.dateKey === dateKey;
+            return (
+              <button
+                key={w.dateKey}
+                type="button"
+                onClick={() => onDate(w.dateKey)}
+                aria-current={current ? 'date' : undefined}
+                aria-label={`${w.count} warning${w.count === 1 ? '' : 's'} on ${day}. Show that day`}
+                title={w.source === 'forecast' ? 'Advance check: may not fit' : 'Not placed by the planning run'}
+                className={[
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums', FOCUS_RING,
+                  current ? 'border-amber-500 bg-amber-100 text-amber-900' : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+                ].join(' ')}
+              >
+                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                {day} · {w.count}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="relative min-w-[12rem] flex-1 sm:max-w-xs">
         <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />

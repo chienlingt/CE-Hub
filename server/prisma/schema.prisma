@@ -300,6 +300,7 @@ model orders {
   appointment_status            String?                @db.VarChar(20)
   appointment_message           String?
   appointment_confirmed_at      DateTime?              @db.Timestamp(6)
+  appointment_check             Json?
   complaint                  complaint[]
   delivery_failure_events    delivery_failure_events[]
   installation_schedules     installation_schedules?
@@ -727,7 +728,7 @@ model item_types {
 model planning_runs {
   id          String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   plan_date   String                   @db.VarChar(10)
-  trigger     String                   @db.VarChar(10) // cron | manual
+  trigger     String                   @db.VarChar(10) // cron | manual | catchup | forecast
   dry_run     Boolean                  @default(false)
   status      String                   @db.VarChar(10) // running | completed | failed
   summary     Json?

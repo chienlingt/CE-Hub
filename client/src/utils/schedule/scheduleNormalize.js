@@ -210,6 +210,14 @@ export function normalizeOrder(raw, itemsByOrderId = {}) {
     rejectReason: str(first(raw?.reject_reason, raw?.rejectReason)),
     // When Odoo expects it delivered: picking.scheduled_date, pushed at ingest.
     expectedAt: str(first(raw?.preferred_timeslot, raw?.expectedAt)),
+    // Odoo appointment (B.1 Stage A). 'requested' with a failed check is on
+    // hold for an admin; 'rejected' waits for Odoo to book another session.
+    fromOdoo: Boolean(first(raw?.odoo_order_ref, raw?.fromOdoo)),
+    appointmentStatus: str(first(raw?.appointment_status, raw?.appointmentStatus)),
+    appointmentMessage: str(first(raw?.appointment_message, raw?.appointmentMessage)),
+    appointmentCheck: raw?.appointment_check ?? raw?.appointmentCheck ?? null,
+    requestedDateKey: dateKey(first(raw?.requested_appointment_date, raw?.requestedDateKey)),
+    requestedSession: str(first(raw?.requested_appointment_session, raw?.requestedSession)),
     items,
   };
 }

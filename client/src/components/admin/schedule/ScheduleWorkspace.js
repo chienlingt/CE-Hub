@@ -2,8 +2,9 @@
 //
 // One day, every lorry x slot, DO blocks, the unscheduled tray, approve and
 // drag (plan B0); each slot's header shows the room left. Grid (Excel) and
-// Exec were retired: the Board covers their daily use. The scheduler is run
-// from the Engine page, never from here.
+// Exec were retired: the Board covers their daily use. The planning run for the
+// day on the Board is started from the header ("Plan {date}"); the daily 18:00
+// run plans tomorrow on its own.
 //
 // Salespeople see it read-only — they set the expected date in Odoo. Editing
 // (drag, approve, reject, move) needs the `schedule_edit` permission.
@@ -20,6 +21,7 @@ import ScheduleProvider, { useScheduleState, useScheduleActions } from './Schedu
 import TodayBoard from './board/TodayBoard';
 import RecommendSlotButton from './recommend/RecommendSlotButton';
 import RecommendSlotPanel from './recommend/RecommendSlotPanel';
+import PlanDateControl from './plan/PlanDateControl';
 
 import Button from '../../common/Button';
 import EmptyState from '../../common/EmptyState';
@@ -27,7 +29,7 @@ import { badgeClass } from '../../common/tokens';
 import { useAuth } from '../../../contexts/AuthContext';
 
 import { todayLocalDateKey } from '../../../utils/dateKey';
-import { selectTrayBlocks } from '../../../utils/schedule/scheduleSelectors';
+import { selectTrayBlocks, selectPlanCount } from '../../../utils/schedule/scheduleSelectors';
 
 export const SCHEDULE_EDIT_PERMISSION = 'schedule_edit';
 
@@ -86,6 +88,9 @@ function WorkspaceInner() {
     ? new Date(state.asOf).toLocaleTimeString('en-MY', { hour: '2-digit', minute: '2-digit' })
     : '';
   const unscheduledCount = useMemo(() => (ready ? selectTrayBlocks(state).length : 0), [state, ready]);
+  const planCounts = useMemo(
+    () => (ready ? selectPlanCount(state, dateKey) : { movable: 0, notConfirmed: 0 }), [state, ready, dateKey]);
+  const lastRun = state.planStatus?.[dateKey]?.lastRun ?? null;
 
   let body;
   if (state.status === 'loading' || state.status === 'idle') {
@@ -142,6 +147,16 @@ function WorkspaceInner() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <RecommendSlotButton pressed={findOpen} onClick={() => setParams({ find: '1' })} />
+          {ready && (
+            <PlanDateControl
+              dateKey={dateKey}
+              today={todayLocalDateKey()}
+              lastRun={lastRun}
+              counts={planCounts}
+              canEdit={canEdit}
+              onPlan={actions.planDate}
+            />
+          )}
           <Button
             variant="ghost" size="sm" icon={RefreshCw} onClick={actions.refresh}
             aria-label={asOfLabel ? `Refresh, as of ${asOfLabel}` : 'Refresh'}

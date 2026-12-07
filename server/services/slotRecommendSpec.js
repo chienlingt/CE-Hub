@@ -20,7 +20,7 @@
 //   service_time   booked work + this visit fits the free delivery teams' hours
 // Then ranking: earliest date, most nearby DOs (road km <= nearby_km), most room.
 
-const { APPOINTMENT_SESSIONS } = require('./odooAppointmentSessions');
+const { APPOINTMENT_SESSIONS, sessionForWindow } = require('./odooAppointmentSessions');
 const { truckBlock } = require('./fleetAvailabilitySpec');
 const { crewsForSession } = require('./crewSpec');
 
@@ -44,6 +44,9 @@ const CHECK = {
   TRUCK_LOAD: 'truck_load',
   VISIT_LENGTH: 'visit_length',
   SERVICE_TIME: 'service_time',
+  // Appointment check only (Stage A, appointmentCheckService.js).
+  BOOKING_CUTOFF: 'booking_cutoff',
+  ADDRESS_LOCATED: 'address_located',
 };
 
 const CHECK_LABELS = {
@@ -56,6 +59,8 @@ const CHECK_LABELS = {
   [CHECK.TRUCK_LOAD]: 'Not enough truck space',
   [CHECK.VISIT_LENGTH]: 'Visit is longer than the session',
   [CHECK.SERVICE_TIME]: 'Not enough team hours',
+  [CHECK.BOOKING_CUTOFF]: 'Too late to book this date',
+  [CHECK.ADDRESS_LOCATED]: 'Address could not be located',
 };
 
 // ------------------------------------------------------------------ helpers
@@ -93,6 +98,38 @@ function boxCm3(l, w, h) {
 function sessionMinutes(session) {
   const [start, end] = APPOINTMENT_SESSIONS[session];
   return clockToMinutes(end) - clockToMinutes(start);
+}
+
+// ------------------------------------------------------------------ booked DOs
+
+const CLOSED_ORDER = /^(delivered|completed|cancelled|canceled)$/i;
+const CLOSED_SLOT = ['completed', 'cancelled'];
+const DEAD_REQUEST = ['rejected', 'cancelled'];
+
+/**
+ * The date + session a DO takes up, or null when it takes none in [from, to].
+ * Used by the recommender, the appointment check and the Odoo availability
+ * feed's DO cap, so all three count the same DOs:
+ *   - closed DOs (delivered, cancelled...) take nothing
+ *   - a DO on a slot takes that slot's date + session (unless the slot is closed)
+ *   - a DO with no slot takes the date + session Odoo booked, unless that
+ *     request was rejected or cancelled
+ */
+function bookingWindow(order, { from, to }) {
+  if (CLOSED_ORDER.test(order.order_status ?? '')) return null;
+  let date = null;
+  let session = null;
+  if (order.time_slots) {
+    if (CLOSED_SLOT.includes(order.time_slots.slot_status)) return null;
+    date = order.time_slots.date;
+    session = sessionForWindow(order.time_slots.time_window_start);
+  } else {
+    if (DEAD_REQUEST.includes(order.appointment_status)) return null;
+    date = order.requested_appointment_date;
+    session = SESSIONS.includes(order.requested_appointment_session) ? order.requested_appointment_session : null;
+  }
+  if (!date || !session || date < from || date > to) return null;
+  return { date, session };
 }
 
 // ------------------------------------------------------------------ input
@@ -391,6 +428,53 @@ function pickOptions(windows, { limit = MAX_OPTIONS, nearbyKm = 10 } = {}) {
   return { options, reasons };
 }
 
+// ------------------------------------------------------------------ appointment check
+
+// Failures that come from CE Hub's own data, not from a real lack of room:
+// fixing the data may make the same session pass, so an admin looks at them
+// instead of the customer being turned away. Every other failure is a real
+// "no" for that session and is rejected back to Odoo with the reason.
+const DATA_FAILURES = new Set(['address_located', 'check_error', 'no_request']);
+
+/**
+ * Stage A: may CE Hub confirm the date + session Odoo asked for?
+ * Same hard checks as a recommendation, for the one requested window, plus:
+ *   booking_cutoff   the date is not before the first bookable date (Odoo INT-01 rule)
+ *   address_located  the delivery address has coordinates
+ * Nearby DOs only rank recommendations, so they play no part here.
+ *
+ * action: 'confirm' when everything passes; 'hold' when any failure is a data
+ * problem (DATA_FAILURES); otherwise 'reject'.
+ *
+ * @param {object} args
+ * @param {string} args.date              requested YYYY-MM-DD
+ * @param {object|null} args.window       evaluateWindows() entry for date + session
+ * @param {boolean} args.addressLocated
+ * @param {string} args.firstBookableDate availabilityService.dateRange(now).first
+ * @returns {{pass: boolean, action: 'confirm'|'reject'|'hold', failed: {code, label, detail}[]}}
+ */
+function appointmentVerdict({ date, window, addressLocated, firstBookableDate }) {
+  const failed = [];
+  const add = (code, detail = null) => failed.push({ code, label: CHECK_LABELS[code], detail });
+  if (firstBookableDate && date < firstBookableDate) add(CHECK.BOOKING_CUTOFF, `Earliest bookable date is ${firstBookableDate}`);
+  if (!addressLocated) add(CHECK.ADDRESS_LOCATED);
+  if (!window) add(CHECK.SESSION_OPEN, 'Requested session is not a delivery session');
+  else for (const code of window.failed) add(code, window.checks[code]?.detail ?? null);
+  return { pass: failed.length === 0, action: verdictAction(failed), failed };
+}
+
+/** confirm / hold / reject for a list of failed checks (see DATA_FAILURES). */
+function verdictAction(failed) {
+  if (!failed.length) return 'confirm';
+  return failed.some(f => DATA_FAILURES.has(f.code)) ? 'hold' : 'reject';
+}
+
+/** The message Odoo gets with an automatic rejection. */
+function rejectionMessage({ date, session, failed }) {
+  const when = `${SESSION_LABELS[session] ?? session} ${date}`;
+  return `CE Hub cannot take ${when}: ${failed.map(f => (f.detail ? `${f.label} (${f.detail})` : f.label)).join('; ')}. Please choose another session.`;
+}
+
 module.exports = {
   SESSIONS,
   HORIZON_DAYS,
@@ -406,4 +490,9 @@ module.exports = {
   accessFits,
   evaluateWindows,
   pickOptions,
+  appointmentVerdict,
+  bookingWindow,
+  verdictAction,
+  rejectionMessage,
+  DATA_FAILURES,
 };

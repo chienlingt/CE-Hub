@@ -37,7 +37,6 @@
  * @property {() => Promise<object>} loadConfig
  * @property {(patch: object) => Promise<object>} saveConfig
  * @property {(moves: Move[]) => Promise<CommitResult>} commitMoves
- * @property {() => Promise<{runId: string, scheduled: number, unscheduled: number, warnings: string[]}>} runAutoSchedule
  * @property {(orderIds: string[]) => Promise<CommitResult>} approveOrders
  * @property {(orderIds: string[], reason: string) => Promise<CommitResult>} rejectOrders
  * @property {(orderIds: string[]) => Promise<CommitResult>} unapproveOrders
@@ -55,6 +54,14 @@
  * @property {(address: string) => Promise<{formattedAddress: string, lat: number, lon: number, precise: boolean, confirmable: boolean}[]>} checkAddress
  *   "Check address": Google Geocoding matches for the user to confirm (live only).
  *
+ * @property {(dateKey: string) => Promise<{dateKey: string, placed: number, deferred: number, notConfirmed: number, notes: string[]}>} planDate
+ *   B.1 planning run for one date, committed straight away (POST /api/scheduler/plan).
+ *   Replans unapproved DOs; approved trips stay.
+ * @property {(from: string, to: string) => Promise<Object<string, {lastRun: object, deferrals: Object<string, object>}>>} planStatus
+ *   Per date: the latest run and the DOs it deferred, keyed by order id.
+ * @property {(orderId: string, note?: string) => Promise<object>} confirmAppointment
+ *   Admin confirms an Odoo appointment held by the booking-time checks.
+ *
  * Block-offs are read-only here (config.blockoffs); they are created and
  * removed under Information › Fleet Availability (services/fleetAvailabilityApi.js).
  *
@@ -64,8 +71,9 @@
 
 export const GATEWAY_METHODS = [
   'loadSnapshot', 'loadConfig', 'saveConfig', 'commitMoves',
-  'runAutoSchedule', 'approveOrders', 'rejectOrders', 'unapproveOrders', 'createSlot', 'recommendSlots',
+  'approveOrders', 'rejectOrders', 'unapproveOrders', 'createSlot', 'recommendSlots',
   'listRecommendItems', 'searchAddresses', 'checkAddress',
+  'planDate', 'planStatus', 'confirmAppointment',
 ];
 
 /** Dev guard: fail loudly rather than at the first missing call. */

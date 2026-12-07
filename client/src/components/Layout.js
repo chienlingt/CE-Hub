@@ -32,7 +32,6 @@ import OrderIssues from './admin/OrderIssues';
 import ReportIssue from './employee/ReportIssue';
 import IssueManagement from './admin/exceptions/IssueManagement';
 import ComplaintManagement from './admin/ComplaintManagement';
-import Schedule from './admin/schedule/Schedule';
 import ScheduleWorkspace from './admin/schedule/ScheduleWorkspace';
 import ScheduleApproval from './admin/schedule/ScheduleApproval';
 import SchedulerSettings from './admin/schedule/SchedulerSettings';
@@ -45,7 +44,6 @@ import FleetBlocked from './admin/exceptions/FleetBlocked';
 import usePendingItemReviews from '../hooks/usePendingItemReviews';
 import useExceptionCount from '../hooks/useExceptionCount';
 import RoleAccessControl from './admin/access/accessControl';
-import AutoScheduleReview from './admin/schedule/AutoScheduleReview';
 import InstallationSchedule from './installer/InsSchedule';
 import ManageOrders from './order/ManageOrders';
 import DriverDashboard from './driver/DriverDashboard';
@@ -130,13 +128,6 @@ const Layout = () => {
         { id: 'schedule',       label: 'Schedule',   path: '',          component: ScheduleWorkspace },
         { id: 'approval',       label: 'Approval',   path: 'approval',  component: ScheduleApproval  },
         { id: 'settings',       label: 'Settings',   path: 'settings',  component: SchedulerSettings },
-        // Still holds the warehouse address / cron / enabled fields on
-        // scheduler_config, which SchedulerSettings does not cover yet.
-        { id: 'auto-scheduler', label: 'Engine',     path: 'engine',    component: AutoScheduleReview },
-        // The old board, kept reachable through the stakeholder walkthrough so
-        // there is a fallback and a side-by-side comparison. Delete once the
-        // new workspace has run live for a working day.
-        { id: 'legacy',         label: 'Old board',  path: 'legacy',    component: Schedule },
       ],
     },
     info: {

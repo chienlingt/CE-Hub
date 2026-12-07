@@ -22,13 +22,10 @@ const { computeServiceMinutes, serviceMinutesForOrders, itemKey } = require('./s
 const { loadRows } = require('./fleetAvailabilityService');
 const { loadCrews } = require('./crewService');
 const { dateRange, closedSessions } = require('./availabilityService');
-const { sessionForWindow } = require('./odooAppointmentSessions');
 const routing = require('./googleRoutingService');
 const addressLookup = require('./addressLookupService');
 const { validCoords } = require('./routeGeocodeCache');
 
-const CLOSED_ORDER = /^(delivered|completed|cancelled|canceled)$/i;
-const CLOSED_SLOT = ['completed', 'cancelled'];
 const ROAD_FACTOR = 1.4; // same estimate B.2 uses when Google is unreachable
 
 const coordsOf = (row) => {
@@ -111,7 +108,7 @@ async function loadBookedOrders(db, { from, to }) {
       ],
     },
     select: {
-      id: true, order_status: true, odoo_order_ref: true,
+      id: true, order_status: true, odoo_order_ref: true, appointment_status: true,
       requested_appointment_date: true, requested_appointment_session: true,
       delivery_address: true, remarks_delivery_address: true, original_delivery_address: true,
       delivery_city: true, delivery_postcode: true, delivery_state: true,
@@ -122,19 +119,9 @@ async function loadBookedOrders(db, { from, to }) {
     },
   });
 
-  return orders.filter(o => !CLOSED_ORDER.test(o.order_status ?? '')).map(o => {
-    let date = null;
-    let session = null;
-    if (o.time_slots) {
-      if (CLOSED_SLOT.includes(o.time_slots.slot_status)) return null;
-      date = o.time_slots.date;
-      session = sessionForWindow(o.time_slots.time_window_start);
-    } else {
-      date = o.requested_appointment_date;
-      session = spec.SESSIONS.includes(o.requested_appointment_session) ? o.requested_appointment_session : null;
-    }
-    if (!date || !session || date < from || date > to) return null;
-    return { order: o, date, session };
+  return orders.map(o => {
+    const w = spec.bookingWindow(o, { from, to });
+    return w && { order: o, ...w };
   }).filter(Boolean);
 }
 

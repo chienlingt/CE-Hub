@@ -2,7 +2,6 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../prismaClient');
-const { scheduleOrders } = require('../services/scheduler');
 const { getSchedulerSettings, getSettingsView, updateSchedulerSettings, SettingsValidationError } = require('../services/schedulerSettings');
 const { rowToApi, klDateSession, teamBlock } = require('../services/fleetAvailabilitySpec');
 const { loadTeams } = require('../services/fleetAvailabilityService');
@@ -12,44 +11,8 @@ const { updateSchedulerCron } = require('../schedulerCron');
 const { validateRequest: validateRecommendRequest } = require('../services/slotRecommendSpec');
 const { recommendSlots } = require('../services/slotRecommendService');
 const { suggestAddresses, geocodeCandidates } = require('../services/addressLookupService');
-const { runPlanning, listRuns, PlanningError } = require('../services/planningService');
+const { runPlanning, runForecast, listRuns, planStatus, PlanningError } = require('../services/planningService');
 
-
-/**
- * POST /api/scheduler/run
- * Manually trigger the scheduler
- */
-router.post('/run', requireReviewAdmin, async (req, res) => {
-  try {
-    console.log('Manual scheduler run triggered via API');
-
-    const results = await scheduleOrders();
-
-    res.json({
-      success: true,
-      results: {
-        scheduled: results.scheduled.length,
-        unscheduled: results.unscheduled.length,
-        installationSchedulesCreated: results.installationSchedulesCreated,
-        timeslotsCreated: results.timeslotsCreated,
-        locationGroups: results.postalCodeGroups,
-        warnings: results.warnings || []
-      },
-      details: {
-        scheduledOrders: results.scheduled,
-        unscheduledOrders: results.unscheduled
-      },
-      message: `Successfully scheduled ${results.scheduled.length} orders. ${results.unscheduled.length} orders could not be scheduled.`
-    });
-  } catch (error) {
-    console.error('POST /api/scheduler/run error', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to run scheduler',
-      details: error.message
-    });
-  }
-});
 
 /**
  * GET /api/scheduler/config
@@ -142,6 +105,41 @@ router.get('/plan/runs', requireReviewAdmin, async (req, res) => {
   } catch (error) {
     console.error('GET /api/scheduler/plan/runs error', error);
     res.status(500).json({ success: false, error: 'Could not load planning runs', details: error.message });
+  }
+});
+
+/**
+ * POST /api/scheduler/plan/forecast
+ * Runs the advance check (D+2..D+7, estimates only, no trips written) now,
+ * as the nightly job does after the 18:00 run.
+ */
+router.post('/plan/forecast', requireReviewAdmin, async (req, res) => {
+  try {
+    res.json({ success: true, dates: await runForecast() });
+  } catch (error) {
+    console.error('POST /api/scheduler/plan/forecast error', error);
+    res.status(500).json({ success: false, error: 'Advance check failed', details: error.message });
+  }
+});
+
+/**
+ * GET /api/scheduler/plan/status?from=YYYY-MM-DD&to=YYYY-MM-DD (at most 62 days)
+ * Per date: the latest committed planning run and the DOs it deferred, with
+ * reason and suggestion, plus the date's warnings: from D+2 on, the advance
+ * check's leftovers; up to D+1, the committed run's. Read-only, so view-only
+ * Board users get it too.
+ */
+router.get('/plan/status', async (req, res) => {
+  const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+  const { from, to } = req.query;
+  if (!isDate(from) || !isDate(to) || from > to || (Date.parse(to) - Date.parse(from)) / 86400000 > 62) {
+    return res.status(400).json({ success: false, error: 'from and to must be YYYY-MM-DD, from <= to, at most 62 days apart', code: 'INVALID_REQUEST' });
+  }
+  try {
+    res.json({ success: true, dates: await planStatus({ from, to }) });
+  } catch (error) {
+    console.error('GET /api/scheduler/plan/status error', error);
+    res.status(500).json({ success: false, error: 'Could not load planning status', details: error.message });
   }
 });
 
@@ -255,9 +253,9 @@ router.get('/status', async (req, res) => {
       status: {
         enabled: config.enabled,
         last_run_at: config.last_run_at,
-        next_run_at: null, // TODO: compute from cron_expression
         planning_run_at: config.planning_run_at,
-        cron_expression: config.cron_expression
+        cron_expression: config.cron_expression,
+        ...require('../schedulerCron').getCronStatus(),
       }
     });
   } catch (error) {
