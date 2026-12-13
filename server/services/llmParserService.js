@@ -45,8 +45,9 @@ async function callGroq(remarks, defaultAddress, defaultPhone) {
   const Groq   = require('groq-sdk');
   const client = new Groq({ apiKey });
 
+  // Groq retires models: llama-3.3-70b-versatile now answers 404 model_not_found. Override with GROQ_MODEL if needed.
   const response = await client.chat.completions.create({
-    model:           'llama-3.3-70b-versatile',
+    model:           process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
     messages:        [{ role: 'user', content: PROMPT(remarks, defaultAddress, defaultPhone) }],
     response_format: { type: 'json_object' },
     temperature:     0.1,
