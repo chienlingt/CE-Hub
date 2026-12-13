@@ -288,10 +288,10 @@ async function createRule(input, adminId, db = prisma) {
 // ── Items (Information > Item): one row per product name found on order lines,
 // assigned to an item type. The list fills itself from order lines: a new name
 // starts unclassified (needs review) at 0 points, with a keyword suggestion an
-// admin can accept. Unclassified names cannot have their points or times
-// edited; giving a name a type fills in the type's default points if it has
-// none yet. A product's own install/dismantle time (null = follow its type)
-// is for one-off products; moving it to another type clears them.
+// admin can accept. Points, times and the installer flag can be set with or
+// without a type; giving a name a type fills in the type's default points if it
+// has none yet. A product's own values (null = follow its type) are for one-off
+// products; moving it to another type clears them.
 // Earned points never change.
 
 const ITEM_TYPE_SELECT = { id: true, name: true, install_minutes: true, dismantle_minutes: true, requires_installer: true, default_points: true, active: true };
@@ -303,6 +303,7 @@ const itemRow = row => ({
   // The product's own times; null = follow the item type.
   install_minutes: row.install_minutes ?? null,
   dismantle_minutes: row.dismantle_minutes ?? null,
+  requires_installer: row.requires_installer ?? null,
   needs_review: !row.item_type_id,
   item_type_id: row.item_type_id ?? null,
   item_type: row.item_type ?? null,
@@ -403,34 +404,37 @@ async function itemById(id, db) {
 
 /**
  * Change a product's item type, points and/or own times.
- * Body: { item_type_id?, points_per_item?, install_minutes?, dismantle_minutes? }.
- * A new type must be active. Points and times can only be set on a classified
- * product; a time of null (or blank) goes back to following the type.
+ * Body: { item_type_id?, points_per_item?, install_minutes?, dismantle_minutes?,
+ * requires_installer? }. A new type must be active. Everything else can be set
+ * with or without a type; null goes back to following the type. A first type
+ * keeps what was already set; moving to another type clears it.
  */
 async function updateItem(id, input, adminId, db = prisma) {
   const row = await findItem(id, db);
   const has = key => Object.prototype.hasOwnProperty.call(input ?? {}, key);
   const data = {};
 
-  let typeId = row.item_type_id;
   if (has('item_type_id') && input.item_type_id !== row.item_type_id) {
     const type = await findItemType(input.item_type_id, db);
     if (!type.active) throw httpError(409, 'ITEM_TYPE_INACTIVE', `"${type.name}" is inactive. Reactivate it in Manage item types first.`);
-    typeId = type.id;
     Object.assign(data, {
       item_type_id: type.id, suggested_item_type_id: null, classification_source: 'admin',
-      install_minutes: null, dismantle_minutes: null,
+      // Own values set before the first type are kept.
+      ...(row.item_type_id && { install_minutes: null, dismantle_minutes: null, requires_installer: null }),
     });
     if (!has('points_per_item') && !(row.points_per_item > 0)) data.points_per_item = type.default_points;
   }
   if (has('points_per_item')) {
-    if (!typeId) throw httpError(409, 'ITEM_NOT_CLASSIFIED', 'Choose an item type before setting points.');
     data.points_per_item = pointsField(input.points_per_item);
   }
   for (const [key, label] of [['install_minutes', 'Install time'], ['dismantle_minutes', 'Dismantle time']]) {
     if (!has(key)) continue;
-    if (!typeId) throw httpError(409, 'ITEM_NOT_CLASSIFIED', 'Choose an item type before setting times.');
     data[key] = minutesField(input[key], label);
+  }
+  if (has('requires_installer')) {
+    const flag = input.requires_installer;
+    if (flag !== null && typeof flag !== 'boolean') throw httpError(400, 'INVALID_ITEM', 'Installer must be true, false or null.');
+    data.requires_installer = flag;
   }
   if (!Object.keys(data).length) return itemById(id, db);
   await db.item_point_rates.update({ where: { id }, data: { ...data, updated_by: adminId || null } });

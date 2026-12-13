@@ -17,13 +17,12 @@ import { ITEM_REVIEW_CHANGED } from '../../../hooks/usePendingItemReviews';
 //
 // A new product starts unclassified ("Needs review"): the scheduler uses the
 // fallback install time and it earns 0 points. Keyword matches are suggested
-// but nothing is assigned until an admin accepts. Points are edited per
-// product once it has a type; giving it a type fills in the type's default
-// points if it has none yet. Points changes apply to orders completed from now
-// on; points already earned never change.
+// but nothing is assigned until an admin accepts. Install, dismantle, installer
+// and points can be set per product, with or without a type; giving it a type
+// fills in the type's default points if it has none yet. Points changes apply to
+// orders completed from now on; points already earned never change.
 
 const control = `rounded-md border border-gray-300 bg-white px-2 py-1 text-sm ${FOCUS_RING} disabled:bg-gray-100`;
-const Blank = () => <span className="text-gray-400">—</span>;
 const notifyChanged = () => window.dispatchEvent(new Event(ITEM_REVIEW_CHANGED));
 
 function ServiceTimeStrip({ canEdit }) {
@@ -137,12 +136,41 @@ function MinutesInput({ item, field, typeValue, onSave, disabled }) {
         value={value} disabled={disabled}
         onChange={e => setValue(e.target.value)} onBlur={commit}
         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setValue(shown ?? ''); }} />
-      {own !== null && (
+      {own !== null && item.item_type && (
         <span className="flex items-center gap-0.5 text-xs text-blue-700">
           custom
           <button type="button" disabled={disabled} onClick={() => onSave(item, field, null)}
             aria-label={`Use the item type's ${label.toLowerCase()} time for ${item.item_name}`}
             title={`Use the item type's time (${typeValue ?? 'fallback'}${typeValue != null ? ' min' : ''})`}
+            className={`rounded px-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800 ${FOCUS_RING}`}>↺</button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+// The product's own installer flag. Follows the item type until changed; a
+// product with no type and no choice yet counts as not needing one.
+function InstallerSelect({ item, onSave, disabled }) {
+  const own = item.requires_installer ?? null;
+  const shown = own ?? Boolean(item.item_type?.requires_installer);
+  return (
+    <span className="flex items-center gap-1.5">
+      <select className={control} aria-label={`Installer for ${item.item_name}`} id={`installer-${item.id}`}
+        value={shown ? 'yes' : 'no'} disabled={disabled}
+        onChange={e => {
+          const flag = e.target.value === 'yes';
+          onSave(item, item.item_type && flag === Boolean(item.item_type.requires_installer) ? null : flag);
+        }}>
+        <option value="yes">Required</option>
+        <option value="no">No</option>
+      </select>
+      {own !== null && item.item_type && (
+        <span className="flex items-center gap-0.5 text-xs text-blue-700">
+          custom
+          <button type="button" disabled={disabled} onClick={() => onSave(item, null)}
+            aria-label={`Use the item type's installer setting for ${item.item_name}`}
+            title="Use the item type's setting"
             className={`rounded px-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800 ${FOCUS_RING}`}>↺</button>
         </span>
       )}
@@ -164,6 +192,9 @@ function TypePicker({ item, activeTypes, onChange, disabled }) {
 
 export default function ItemPoints() {
   const [items, setItems] = useState([]);
+  // Ids that needed review since the page opened. They stay in the top group
+  // after getting a type, so the row does not move while it is still being filled in.
+  const [topIds, setTopIds] = useState(() => new Set());
   const [itemTypes, setItemTypes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -177,6 +208,7 @@ export default function ItemPoints() {
     try {
       const data = await getItemRates();
       setItems(data.items || []);
+      setTopIds(prev => new Set([...prev, ...(data.items || []).filter(i => i.needs_review).map(i => i.id)]));
       setItemTypes(data.item_types || []);
       setError(null);
     } catch (err) {
@@ -209,14 +241,18 @@ export default function ItemPoints() {
     const q = search.trim().toLowerCase();
     return items
       .filter(i => !q || i.item_name.toLowerCase().includes(q) || i.item_type?.name.toLowerCase().includes(q))
-      .sort((a, b) => (b.needs_review - a.needs_review) || a.item_name.localeCompare(b.item_name));
-  }, [items, search]);
+      .sort((a, b) => (topIds.has(b.id) - topIds.has(a.id)) || a.item_name.localeCompare(b.item_name));
+  }, [items, search, topIds]);
 
   const assign = (item, typeId) => run(() => updateItem(item.id, { item_type_id: typeId }), `"${item.item_name}" classified.`);
   const savePoints = (item, value) => run(() => updateItem(item.id, { points_per_item: Number(value) }), `Points saved for "${item.item_name}".`);
   const saveMinutes = (item, field, value) => run(
     () => updateItem(item.id, { [field]: value }),
     `${field === 'install_minutes' ? 'Install' : 'Dismantle'} time ${value === null ? 'now follows the item type' : 'saved'} for "${item.item_name}".`,
+  );
+  const saveInstaller = (item, value) => run(
+    () => updateItem(item.id, { requires_installer: value }),
+    `Installer ${value === null ? 'now follows the item type' : 'saved'} for "${item.item_name}".`,
   );
   const accept = item => run(() => acceptItemSuggestions([item.id]), `"${item.item_name}" classified as ${item.suggested_item_type.name}.`);
   const acceptAll = () => run(() => acceptItemSuggestions(), r => `${r.accepted} product${r.accepted === 1 ? '' : 's'} classified.`);
@@ -292,20 +328,14 @@ export default function ItemPoints() {
                     </div>
                   </td>
                   <td className="border-l border-gray-100 px-4 py-2 tabular-nums">
-                    {type
-                      ? <MinutesInput item={item} field="install_minutes" typeValue={type.install_minutes} onSave={saveMinutes} disabled={disabled} />
-                      : <Blank />}
+                    <MinutesInput item={item} field="install_minutes" typeValue={type?.install_minutes ?? null} onSave={saveMinutes} disabled={disabled} />
                   </td>
                   <td className="px-4 py-2 tabular-nums">
-                    {type
-                      ? <MinutesInput item={item} field="dismantle_minutes" typeValue={type.dismantle_minutes} onSave={saveMinutes} disabled={disabled} />
-                      : <Blank />}
+                    <MinutesInput item={item} field="dismantle_minutes" typeValue={type?.dismantle_minutes ?? null} onSave={saveMinutes} disabled={disabled} />
                   </td>
-                  <td className="px-4 py-2">{type ? (type.requires_installer ? 'Required' : 'No') : <Blank />}</td>
+                  <td className="px-4 py-2"><InstallerSelect item={item} onSave={saveInstaller} disabled={disabled} /></td>
                   <td className="border-l border-gray-100 px-4 py-2 tabular-nums">
-                    {type
-                      ? <PointsInput item={item} onSave={savePoints} disabled={disabled} />
-                      : <span title="Choose an item type before setting points">{item.points_per_item}</span>}
+                    <PointsInput item={item} onSave={savePoints} disabled={disabled} />
                   </td>
                 </tr>
               );

@@ -152,14 +152,14 @@ router.get('/recommend/items', requireReviewAdmin, async (req, res) => {
   try {
     const rows = await prisma.item_point_rates.findMany({
       orderBy: { item_name: 'asc' },
-      select: { item_name: true, item_type: { select: { name: true, requires_installer: true } } },
+      select: { item_name: true, requires_installer: true, item_type: { select: { name: true, requires_installer: true } } },
     });
     res.json({
       success: true,
       items: rows.map(r => ({
         name: r.item_name,
         item_type: r.item_type?.name ?? null,
-        requires_installer: Boolean(r.item_type?.requires_installer),
+        requires_installer: Boolean(r.requires_installer ?? r.item_type?.requires_installer),
       })),
     });
   } catch (error) {

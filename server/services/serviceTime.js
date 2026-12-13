@@ -58,7 +58,7 @@ function computeServiceMinutes(lines = [], settings = {}) {
 
     installMinutes += install;
     dismantleMinutes += dismantle;
-    if (itemType?.requires_installer) requiresInstaller = true;
+    if (product?.requires_installer ?? itemType?.requires_installer) requiresInstaller = true;
     breakdown.push({
       order_product_id: line.id ?? null,
       product_name: lineName(line),

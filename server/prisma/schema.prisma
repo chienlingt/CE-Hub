@@ -691,6 +691,8 @@ model item_point_rates {
   // This product's own times. null = follow the item type (then the fallback).
   install_minutes        Int?
   dismantle_minutes      Int?
+  // This product's own installer flag. null = follow the item type.
+  requires_installer     Boolean?
   // How item_type_id was set: admin | suggestion | odoo (reserved for the GCA push).
   classification_source  String?     @db.VarChar(20)
   updated_by             String?     @db.Uuid
