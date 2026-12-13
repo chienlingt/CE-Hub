@@ -498,7 +498,9 @@ function ExpandedOrderDetails({ order, columns, siblingDOs = [], onOrderParsed }
   // Auto-parse remarks on expand if remarks exist and not yet parsed
   useEffect(() => {
     if (!order.delivery_remarks) return;
-    if (order.remarks_delivery_address !== null && order.remarks_delivery_address !== undefined) return;
+    // Any saved value means these remarks were already parsed (many have no address, only notes).
+    if ([order.remarks_delivery_address, order.remarks_contact_phone, order.remarks_contact_name, order.remarks_driver_notes]
+      .some(value => value != null)) return;
     if (parseStatus !== 'idle') return;
 
     const run = async () => {

@@ -20,13 +20,15 @@ const inFlight = new Set();
 async function applyParsedRemarks(orderId, { delivery_address, phone, contact_name, driver_notes }, db = prisma) {
   const order = await db.orders.findUnique({ where: { id: orderId } });
   if (!order) return null;
+  // '' marks "parsed, nothing found", so the same remarks are not sent to the LLM again.
+  const nothingFound = !delivery_address && !phone && !contact_name && !driver_notes;
   const data = {
     updated_at: new Date(),
     original_delivery_address: order.original_delivery_address || order.delivery_address,
     remarks_delivery_address: delivery_address || null,
     remarks_contact_phone: phone || null,
     remarks_contact_name: contact_name || null,
-    remarks_driver_notes: driver_notes || null,
+    remarks_driver_notes: driver_notes || (nothingFound ? '' : null),
   };
   if (delivery_address) data.delivery_address = delivery_address;
   if (driver_notes) data.delivery_notes = driver_notes;
