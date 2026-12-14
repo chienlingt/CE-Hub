@@ -49,7 +49,8 @@ function Pager({ offset, total, setOffset, size = 10 }) {
 }
 export default function SyncMonitor() {
   const [token] = useState(() => { try { return JSON.parse(sessionStorage.getItem('adminSession'))?.token || ''; } catch { return ''; } });
-  const [tab, setTab] = useState('incoming'), [refresh, setRefresh] = useState(0);
+  // No tab until the first load says whether something is waiting for approval.
+  const [tab, setTab] = useState(null), [refresh, setRefresh] = useState(0);
   const [source, setSource] = useState(''), [status, setStatus] = useState(''), [search, setSearch] = useState(''), [debouncedSearch, setDebouncedSearch] = useState('');
   const [offset, setOffset] = useState(0), [jobOffset, setJobOffset] = useState(0), [jobStatus, setJobStatus] = useState('');
   const [incoming, setIncoming] = useState({ rows: [], total: 0, summary: {} }), [outgoing, setOutgoing] = useState({ rows: [], total: 0, summary: {} });
@@ -69,7 +70,8 @@ export default function SyncMonitor() {
       if (failure >= 0) throw new Error(data[failure].error || 'Unable to load sync monitor.');
       if (current !== seq.current) return;
       setIncoming(data[0]); setOutgoing(data[1]); setError('');
-    } catch (err) { if (current === seq.current) setError(err.message); }
+      setTab(chosen => chosen || (data[1].summary.approvals > 0 ? 'approvals' : 'incoming'));
+    } catch (err) { if (current === seq.current) { setError(err.message); setTab(chosen => chosen || 'incoming'); } }
     finally { if (current === seq.current) setLoading(false); }
   }, [token, source, status, offset, jobStatus, jobOffset, debouncedSearch]);
   useEffect(() => { load(); const timer = setInterval(load, 30000); return () => { clearInterval(timer); invalidate(); }; }, [load, refresh, invalidate]);
@@ -80,13 +82,13 @@ export default function SyncMonitor() {
       <header className="flex items-center justify-between gap-3"><div><h1 className="flex items-center gap-2 text-xl font-bold text-gray-900"><Activity size={22} className="text-blue-600" />Sync Monitor</h1></div><button type="button" onClick={refreshAll} className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /><span className="hidden sm:inline">Refresh</span></button></header>
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[{ label: 'Incoming issues', value: (incoming.summary.attention || 0) + (outgoing.summary.run_issues || 0), color: 'text-red-700', action: () => { setTab('incoming'); setStatus('attention'); setOffset(0); } },
+        {[{ label: 'Incoming issues', value: incoming.summary.attention || 0, color: 'text-red-700', action: () => { setTab('incoming'); setStatus('attention'); setOffset(0); } },
           { label: 'Needs approval', value: outgoing.summary.approvals || 0, color: 'text-amber-700', action: () => setTab('approvals') },
           { label: 'Outgoing queued', value: outgoing.summary.pending || 0, color: 'text-blue-700', action: () => { setTab('outgoing'); setJobStatus('pending'); setJobOffset(0); } },
           { label: 'Outgoing failed', value: outgoing.summary.dead || 0, color: 'text-red-700', action: () => { setTab('outgoing'); setJobStatus('dead'); setJobOffset(0); } }].map(item => <button type="button" key={item.label} onClick={item.action} className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-left hover:border-gray-400"><p className="text-xs text-gray-500">{item.label}</p><p className={'mt-1 text-2xl font-semibold ' + item.color}>{item.value}</p></button>)}
       </div>
       <nav aria-label="Sync monitor sections" className="flex gap-1 overflow-x-auto rounded-xl border bg-white p-1">
-        {[{ key: 'incoming', label: 'Incoming orders', short: 'Incoming', icon: ArrowDownLeft }, { key: 'approvals', label: 'Needs approval', short: 'Review', icon: ShieldCheck }, { key: 'outgoing', label: 'Outgoing jobs', short: 'Outgoing', icon: ArrowUpRight }, { key: 'runs', label: 'Run history', short: 'Runs', icon: History }].map(item => <button type="button" key={item.key} aria-label={item.label} aria-current={tab === item.key ? 'page' : undefined} onClick={() => setTab(item.key)} className={'flex min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs font-semibold sm:flex-none sm:px-5 sm:text-sm ' + (tab === item.key ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50')}><item.icon size={16} className="hidden sm:block" /><span className="hidden sm:inline">{item.label}</span><span className="sm:hidden">{item.short}</span>{item.key === 'approvals' && outgoing.summary.approvals > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-900">{outgoing.summary.approvals}</span>}{item.key === 'runs' && outgoing.summary.run_issues > 0 && <span className="rounded-full bg-red-100 px-1.5 text-xs text-red-800">{outgoing.summary.run_issues}</span>}</button>)}
+        {[{ key: 'approvals', label: 'Needs approval', short: 'Review', icon: ShieldCheck }, { key: 'incoming', label: 'Incoming orders', short: 'Incoming', icon: ArrowDownLeft }, { key: 'outgoing', label: 'Outgoing jobs', short: 'Outgoing', icon: ArrowUpRight }, { key: 'runs', label: 'Run history', short: 'Runs', icon: History }].map(item => <button type="button" key={item.key} aria-label={item.label} aria-current={tab === item.key ? 'page' : undefined} onClick={() => setTab(item.key)} className={'flex min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs font-semibold sm:flex-none sm:px-5 sm:text-sm ' + (tab === item.key ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50')}><item.icon size={16} className="hidden sm:block" /><span className="hidden sm:inline">{item.label}</span><span className="sm:hidden">{item.short}</span>{item.key === 'approvals' && outgoing.summary.approvals > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-900">{outgoing.summary.approvals}</span>}</button>)}
       </nav>
       <p className="!mt-2 px-1 text-xs text-gray-500">{TAB_HELP[tab]}</p>
       {tab === 'incoming' && <>
