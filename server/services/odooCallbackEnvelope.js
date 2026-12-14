@@ -87,11 +87,11 @@ function attachmentsOf(files) {
 function dataFor(eventType, payload, files) {
   switch (eventType) {
     case EVENT_TYPES.APPOINTMENT_RESULT: {
-      const { do_ref: _d, so_ref: _s, cehub_order_id: _c, order_line_model: _m, timestamp: _t, sequence: _q, attempt_no: _a, attempt_ref: _r, ...data } = payload;
+      const { do_ref: _d, picking_id: _p, so_ref: _s, cehub_order_id: _c, order_line_model: _m, timestamp: _t, sequence: _q, attempt_no: _a, attempt_ref: _r, ...data } = payload;
       return data;
     }
     case EVENT_TYPES.CHANGE_DECISION: {
-      const { do_ref: _d, cehub_order_id: _c, timestamp: _t, sequence: _q, ...data } = payload;
+      const { do_ref: _d, picking_id: _p, cehub_order_id: _c, timestamp: _t, sequence: _q, ...data } = payload;
       return data;
     }
     case EVENT_TYPES.STATUS:
