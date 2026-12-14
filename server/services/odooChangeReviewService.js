@@ -121,12 +121,11 @@ async function requestDetail(id) {
   const order = await readOrder(prisma, request.order_id);
   if (isAppointmentKind(request.request_kind)) {
     // Show the same stale baseline check enforced by the approval transaction.
-    const { appointmentBlockers } = require('./odooAppointmentService');
+    const { appointmentBlockers, isStale, hasStarted } = require('./odooAppointmentService');
     const blockers = order ? appointmentBlockers(order, request.request_kind === 'order_cancel') : ['The order no longer exists.'];
-    const stale = !order || hash(snapshot(order)) !== request.baseline_hash;
-    // Cancellations are judged on the order as it is now, so later updates do not block them.
-    if (stale && request.request_kind !== 'order_cancel') blockers.unshift('This order was updated after Odoo sent the request. Reject it and ask the Odoo team to send the request again.');
-    return { ...request, current_order_status: order?.order_status || null, stale, approval_blockers: blockers, can_approve: request.status === 'pending' && !blockers.length };
+    const stale = !order || isStale(request, order);
+    if (stale && order) blockers.unshift('This order was updated after Odoo sent the request. Reject it and ask the Odoo team to send the request again.');
+    return { ...request, current_order_status: order?.order_status || null, loading_started: !!order && hasStarted(order), stale, approval_blockers: blockers, can_approve: request.status === 'pending' && !blockers.length };
   }
   const stale = !order || hash(snapshot(order)) !== request.baseline_hash;
   const blockers = order ? approvalBlockers(order, request.payload, request.request_kind) : ['The order no longer exists.'];

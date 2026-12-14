@@ -9,6 +9,7 @@ const prisma = require('../prismaClient');
 const { unitsFor } = require('./orderProductUnits');
 const { ODOO_LINE_MODEL, assertStoredLineIdentity } = require('./odooLineIdentity');
 const { sessionForWindow } = require('./odooAppointmentSessions');
+const { hasCompleteSerialAssignments } = require('./odooPreparation');
 
 // Every timestamp sent to Odoo uses Malaysia time (UTC+8) — matches the
 // contract documented in Section 1 of the reference doc ("ISO 8601 in
@@ -360,6 +361,11 @@ function buildAppointmentDecisionPayload(request, order) {
       scheduled_end:   toMytIso(order?.scheduled_end_date_time),
     },
     clear_confirmed_appointment: approved,
+    // A booking changed after loading started: Odoo goes back to picked (or blank without serials).
+    ...(approved && order?.loading_started && {
+      reset_delivery_status: true,
+      delivery_status: hasCompleteSerialAssignments(order.order_products) ? 'picked' : null,
+    }),
     timestamp:       toMytIso(new Date()),
   };
 }

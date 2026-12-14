@@ -591,8 +591,16 @@ async function writeOdooAppointmentDecision(odooOrderRef, payload) {
   }
 
   const pickingId = await findPickingId(odooOrderRef);
+  // The one time a delivery status goes backwards. Delivered and failed are left as they are.
+  let resetFrom = null;
+  if (payload.reset_delivery_status) {
+    const [picking] = await callModel('stock.picking', 'read', [[pickingId]], { fields: ['id', 'x_delivery_status'] });
+    if (!picking) throw new Error('Odoo Delivery Order was not found.');
+    if (['loaded', 'in_transit', 'arrived', 'unloaded'].includes(picking.x_delivery_status)) resetFrom = picking.x_delivery_status;
+  }
   // TODO: every x_ field name below is a placeholder pending GCA confirmation.
   const accepted = await callModel('stock.picking', 'write', [[pickingId], {
+    ...(resetFrom && { x_delivery_status: payload.delivery_status || false }),
     x_appointment_change_status: payload.decision,
     x_appointment_change_note:   payload.note || false,
     ...(payload.action === 'cancel_order' && payload.order_cancelled && { [cancelledField]: true }),
@@ -612,6 +620,7 @@ async function writeOdooAppointmentDecision(odooOrderRef, payload) {
     `CE Hub ${payload.decision} the appointment ${payload.action} request${payload.request_ref ? ` ${payload.request_ref}` : ''}.`,
     `Previous status: ${previous.status || 'unknown'}; slot reference: ${previous.slot_ref || 'none'}; confirmation request: ${previous.request_ref || 'none'}.`,
     previous.date && `Previous appointment: ${previous.date} ${previous.session || ''} ${previous.scheduled_start || ''} – ${previous.scheduled_end || ''}`,
+    resetFrom && `Delivery status reset from ${resetFrom} to ${payload.delivery_status || 'blank'}: the goods must be loaded again.`,
     payload.note && `Note: ${payload.note}`,
   ]);
   return true;

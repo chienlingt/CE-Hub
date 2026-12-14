@@ -12,14 +12,15 @@ const prisma = require('../prismaClient');
 const { ingestOrder } = require('./odooOrderIngestService');
 const { preparationError, normalizePreparation } = require('./odooPreparation');
 const { assertIncomingLineIdentity } = require('./odooLineIdentity');
-const { unitsFor } = require('./orderProductUnits');
+const { unitsFor, summarizeUnits } = require('./orderProductUnits');
 const { snapshot, hash } = require('./odooChangeReviewService');
 const { APPOINTMENT_SESSIONS } = require('./odooAppointmentSessions');
 
 const EDITABLE_STATUSES = ['Pending', 'Scheduled', 'Failed'];
 const ACTIVE_APPOINTMENT = ['requested', 'confirmed'];
-// Cancelling the whole order may also be approved while the goods are moving; an admin decides.
-const CANCELLABLE_STATUSES = [...EDITABLE_STATUSES, 'Loaded', 'Delivering', 'In Progress', 'Installing'];
+// Once loading has started, a booking change or cancellation is still possible, but an admin decides.
+const MOVING_STATUSES = ['Loaded', 'Delivering', 'In Progress', 'Installing'];
+const CHANGEABLE_STATUSES = [...EDITABLE_STATUSES, ...MOVING_STATUSES];
 
 const invalid = message => preparationError(message, 'INVALID_APPOINTMENT');
 const optionalText = (value, max) => value == null || (typeof value === 'string' && value.length <= max);
@@ -52,28 +53,39 @@ function normalizeAppointment(appointment) {
 const hasScans = order => (order.order_products || []).some(item => unitsFor(item).some(unit => unit.handling_status !== 'pending'));
 const hasDelivery = order => (order.order_products || []).some(item => (item.delivered_quantity || 0) > 0 || item.item_delivery_status === 'delivered');
 
+const hasStarted = order => MOVING_STATUSES.includes(order.order_status) || hasScans(order);
+
+// Whether the order moved too far from what Odoo saw to approve this request. Loading and driver updates keep
+// changing an order that has started, so from then on only a change to the booking itself counts. A cancellation
+// stays valid while the order moves on; the blockers judge it as it is now.
+function isStale(request, order) {
+  if (request.request_kind === 'order_cancel') return false;
+  if (!hasStarted(order)) return hash(snapshot(order)) !== request.baseline_hash;
+  const was = request.changes?.[0]?.before;
+  return !was || was.status !== order.appointment_status
+    || was.date !== order.requested_appointment_date || was.session !== order.requested_appointment_session;
+}
+
 // Nothing is arranged or handled yet, so cancelling needs no admin.
 function cancelsWithoutReview(order) {
   return order.order_status === 'Pending' && !ACTIVE_APPOINTMENT.includes(order.appointment_status)
     && !order.time_slot_id && !hasScans(order) && !hasDelivery(order);
 }
 
-// Approve-time and request-time guard. An appointment can only change before
-// loading/delivery starts; a whole-order cancellation can still be reviewed
-// until something has been delivered.
+// Approve-time and request-time guard. A booking change or a cancellation can be
+// reviewed until something has been delivered. The edit cutoff applies only before
+// loading starts.
 function appointmentBlockers(order, cancelOrder = false) {
   const blockers = [];
   if (!cancelOrder && !ACTIVE_APPOINTMENT.includes(order.appointment_status)) blockers.push('This DOO has no active CE Hub appointment to change.');
   const configuredLead = process.env.ODOO_APPOINTMENT_EDIT_MIN_LEAD_HOURS;
-  if (!cancelOrder && configuredLead !== undefined && configuredLead !== '') {
+  if (!cancelOrder && !hasStarted(order) && configuredLead !== undefined && configuredLead !== '') {
     const hours = Number(configuredLead), start = order.scheduled_start_date_time && new Date(order.scheduled_start_date_time).getTime();
     if (!Number.isFinite(hours) || hours < 0) blockers.push('Appointment edit cutoff configuration is invalid.');
     else if (start && Date.now() > start - hours * 3600000) blockers.push('The configured appointment edit cutoff has passed.');
   }
   if (hasDelivery(order)) blockers.push(cancelOrder ? 'An order that is fully or partly delivered cannot be cancelled.' : 'A full or partial delivered result cannot be rescheduled through appointment editing.');
-  if (cancelOrder) {
-    if (!CANCELLABLE_STATUSES.includes(order.order_status)) blockers.push(`The order cannot be cancelled because it is ${order.order_status}.`);
-  } else if (!EDITABLE_STATUSES.includes(order.order_status) || hasScans(order)) blockers.push(`The appointment cannot change once loading or delivery has started (order is ${order.order_status}).`);
+  if (!CHANGEABLE_STATUSES.includes(order.order_status)) blockers.push(`The ${cancelOrder ? 'order cannot be cancelled' : 'appointment cannot change'} because the order is ${order.order_status}.`);
   return blockers;
 }
 
@@ -273,9 +285,7 @@ async function applyAppointmentDecision(tx, request, decision) {
   await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id}::uuid FOR UPDATE`;
   const comparable = await tx.orders.findUnique({ where: { id: order.id }, include: { order_products: true, customers: true, time_slots: true } });
   const cancelOrder = request.request_kind === 'order_cancel';
-  // A booking change must match what Odoo saw. A cancellation stays valid while the
-  // order moves on (scans, driver updates); the blockers below judge it as it is now.
-  if (!cancelOrder && hash(snapshot(comparable)) !== request.baseline_hash) throw preparationError('The appointment changed since this request. Reject it and submit a fresh request.', 'STALE_CHANGE_REQUEST', 409);
+  if (isStale(request, comparable)) throw preparationError('The appointment changed since this request. Reject it and submit a fresh request.', 'STALE_CHANGE_REQUEST', 409);
   order = comparable;
   const blockers = appointmentBlockers(order, cancelOrder);
   if (blockers.length) throw preparationError(blockers.join(' '), 'APPOINTMENT_LOCKED', 409);
@@ -283,29 +293,33 @@ async function applyAppointmentDecision(tx, request, decision) {
   // A Failed DO going back to Pending starts its next delivery attempt (FRD INT-07):
   // its Odoo events get new attempt-scoped keys and the last attempt's unit outcomes
   // are cleared, while delivery_failure_events keeps the history.
-  const newAttempt = !cancelOrder && order.order_status === 'Failed';
+  // A booking change approved after loading started also begins a new attempt: the goods must be loaded again.
+  const started = !cancelOrder && hasStarted(order);
+  const newAttempt = !cancelOrder && (order.order_status === 'Failed' || started);
   if (newAttempt) await startNextAttempt(tx, order);
   await tx.orders.update({ where: { id: order.id }, data: {
     time_slot_id: null, scheduled_start_date_time: null, scheduled_end_date_time: null,
     assignment_status: 'unassigned', order_status: cancelOrder ? 'Cancelled' : 'Pending',
-    ...(cancelOrder && { employee_id: null }),
+    ...((cancelOrder || started) && { employee_id: null }),
+    ...(started && { dispatched_by: null, delivery_start_date_time: null, actual_start_date_time: null }),
     ...(newAttempt && { number_of_attempts: (order.number_of_attempts > 0 ? order.number_of_attempts : 1) + 1 }),
     appointment_status: 'cancelled',
     appointment_message: request.payload?.reason || null, appointment_confirmed_at: null,
     updated_at: new Date(),
   } });
-  return { order, previousSlotId: order.time_slot_id };
+  // loading_started tells the decision sent to Odoo to take its delivery status back.
+  return { order: { ...order, loading_started: started }, previousSlotId: order.time_slot_id };
 }
 
 async function startNextAttempt(tx, order) {
   for (const item of order.order_products || []) {
     const units = unitsFor(item).map(unit => {
       const { delivery_outcome: _o, undelivered_reason: _r, damage_evidence: _e, ...rest } = unit;
-      return rest;
+      return { ...rest, handling_status: 'pending', loaded_serial: null, loaded_by: null, loaded_at: null, unloaded_serial: null, unloaded_by: null, unloaded_at: null };
     });
     await tx.order_products.update({
       where: { id: item.id },
-      data: { unit_scans: units, item_delivery_status: 'pending', delivered_quantity: null },
+      data: { ...summarizeUnits(units), item_delivery_status: 'pending', delivered_quantity: null },
     });
   }
 }
@@ -324,6 +338,8 @@ module.exports = {
   requestAppointment,
   requestAppointmentChange,
   appointmentBlockers,
+  isStale,
+  hasStarted,
   applyAppointmentDecision,
   finishAppointmentDecision,
 };

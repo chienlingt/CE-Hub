@@ -99,7 +99,7 @@ function ReviewDialog({ request, busy, error, onClose, onDecision }) {
           <p><b>If you approve:</b> {explained.approve}</p>
           <p><b>If you reject:</b> {explained.reject}</p>
         </div>
-        {request.status === 'pending' && request.request_kind === 'order_cancel' && ['Loaded', 'Delivering', 'In Progress', 'Installing'].includes(request.current_order_status) && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">This order is {request.current_order_status}, so the goods may already be on the lorry. If you approve, tell the driver and arrange for the goods to come back.</p>}
+        {request.status === 'pending' && request.loading_started && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Loading has started on this order (it is {request.current_order_status}), so the goods may already be on the lorry. If you approve, tell the driver and arrange for the goods to come back.{request.request_kind !== 'order_cancel' && ' The order must be loaded again for its next delivery.'}</p>}
         {request.approval_blockers?.length > 0 && request.status === 'pending' && <div role="status" className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">Approve is turned off because:</p>{request.approval_blockers.map((message, i) => <p key={i}>{message}</p>)}</div>}
         <div className="divide-y rounded-xl border border-gray-200">
           {(request.changes || []).map(change => change.field === 'appointment' ? <BookingChange key={change.field} request={request} change={change} /> : <div key={change.field} className="p-3">
