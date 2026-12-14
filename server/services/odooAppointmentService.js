@@ -18,6 +18,8 @@ const { APPOINTMENT_SESSIONS } = require('./odooAppointmentSessions');
 
 const EDITABLE_STATUSES = ['Pending', 'Scheduled', 'Failed'];
 const ACTIVE_APPOINTMENT = ['requested', 'confirmed'];
+// Cancelling the whole order may also be approved while the goods are moving; an admin decides.
+const CANCELLABLE_STATUSES = [...EDITABLE_STATUSES, 'Loaded', 'Delivering', 'In Progress', 'Installing'];
 
 const invalid = message => preparationError(message, 'INVALID_APPOINTMENT');
 const optionalText = (value, max) => value == null || (typeof value === 'string' && value.length <= max);
@@ -47,20 +49,31 @@ function normalizeAppointment(appointment) {
   };
 }
 
-// Approve-time and request-time guard: an appointment can only change before
-// loading/delivery starts (FRD §10 cancellation and delivery boundary).
+const hasScans = order => (order.order_products || []).some(item => unitsFor(item).some(unit => unit.handling_status !== 'pending'));
+const hasDelivery = order => (order.order_products || []).some(item => (item.delivered_quantity || 0) > 0 || item.item_delivery_status === 'delivered');
+
+// Nothing is arranged or handled yet, so cancelling needs no admin.
+function cancelsWithoutReview(order) {
+  return order.order_status === 'Pending' && !ACTIVE_APPOINTMENT.includes(order.appointment_status)
+    && !order.time_slot_id && !hasScans(order) && !hasDelivery(order);
+}
+
+// Approve-time and request-time guard. An appointment can only change before
+// loading/delivery starts; a whole-order cancellation can still be reviewed
+// until something has been delivered.
 function appointmentBlockers(order, cancelOrder = false) {
   const blockers = [];
   if (!cancelOrder && !ACTIVE_APPOINTMENT.includes(order.appointment_status)) blockers.push('This DOO has no active CE Hub appointment to change.');
   const configuredLead = process.env.ODOO_APPOINTMENT_EDIT_MIN_LEAD_HOURS;
-  if (configuredLead !== undefined && configuredLead !== '') {
+  if (!cancelOrder && configuredLead !== undefined && configuredLead !== '') {
     const hours = Number(configuredLead), start = order.scheduled_start_date_time && new Date(order.scheduled_start_date_time).getTime();
     if (!Number.isFinite(hours) || hours < 0) blockers.push('Appointment edit cutoff configuration is invalid.');
     else if (start && Date.now() > start - hours * 3600000) blockers.push('The configured appointment edit cutoff has passed.');
   }
-  const scanned = (order.order_products || []).some(item => unitsFor(item).some(unit => unit.handling_status !== 'pending'));
-  if ((order.order_products || []).some(item => (item.delivered_quantity || 0) > 0 || item.item_delivery_status === 'delivered')) blockers.push('A full or partial delivered result cannot be rescheduled through appointment editing.');
-  if (!EDITABLE_STATUSES.includes(order.order_status) || scanned) blockers.push(`The appointment cannot change once loading or delivery has started (order is ${order.order_status}).`);
+  if (hasDelivery(order)) blockers.push(cancelOrder ? 'An order that is fully or partly delivered cannot be cancelled.' : 'A full or partial delivered result cannot be rescheduled through appointment editing.');
+  if (cancelOrder) {
+    if (!CANCELLABLE_STATUSES.includes(order.order_status)) blockers.push(`The order cannot be cancelled because it is ${order.order_status}.`);
+  } else if (!EDITABLE_STATUSES.includes(order.order_status) || hasScans(order)) blockers.push(`The appointment cannot change once loading or delivery has started (order is ${order.order_status}).`);
   return blockers;
 }
 
@@ -227,11 +240,23 @@ async function requestAppointmentChange(payload, { cancelOrder = false } = {}) {
         }],
         status: 'pending',
       } });
+      // The reply to Odoo is the same as for a reviewed request; the approval
+      // follows through the outbox as usual.
+      if (cancelOrder && cancelsWithoutReview(order)) await approveAutomatically(tx, request);
       return reviewResult(request, order);
     }, { timeout: 20000 });
   } catch (error) {
     return asResult(error);
   }
+}
+
+async function approveAutomatically(tx, request) {
+  const effect = await applyAppointmentDecision(tx, request, 'approve');
+  const reviewed = await tx.odoo_change_requests.update({ where: { id: request.id }, data: {
+    status: 'approved', reviewed_by_name: 'CE Hub (automatic)',
+    review_note: 'No booking or work on this order yet, so no review was needed.', reviewed_at: new Date(),
+  } });
+  await require('./odooAppointmentOutbox').queueDecision(tx, reviewed, effect.order);
 }
 
 /**
@@ -247,9 +272,11 @@ async function applyAppointmentDecision(tx, request, decision) {
 
   await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id}::uuid FOR UPDATE`;
   const comparable = await tx.orders.findUnique({ where: { id: order.id }, include: { order_products: true, customers: true, time_slots: true } });
-  if (hash(snapshot(comparable)) !== request.baseline_hash) throw preparationError('The appointment changed since this request. Reject it and submit a fresh request.', 'STALE_CHANGE_REQUEST', 409);
-  order = comparable;
   const cancelOrder = request.request_kind === 'order_cancel';
+  // A booking change must match what Odoo saw. A cancellation stays valid while the
+  // order moves on (scans, driver updates); the blockers below judge it as it is now.
+  if (!cancelOrder && hash(snapshot(comparable)) !== request.baseline_hash) throw preparationError('The appointment changed since this request. Reject it and submit a fresh request.', 'STALE_CHANGE_REQUEST', 409);
+  order = comparable;
   const blockers = appointmentBlockers(order, cancelOrder);
   if (blockers.length) throw preparationError(blockers.join(' '), 'APPOINTMENT_LOCKED', 409);
 

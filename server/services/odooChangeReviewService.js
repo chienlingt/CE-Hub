@@ -124,12 +124,13 @@ async function requestDetail(id) {
     const { appointmentBlockers } = require('./odooAppointmentService');
     const blockers = order ? appointmentBlockers(order, request.request_kind === 'order_cancel') : ['The order no longer exists.'];
     const stale = !order || hash(snapshot(order)) !== request.baseline_hash;
-    if (stale) blockers.unshift('The appointment changed. Reject this request and ask Odoo for a fresh request.');
+    // Cancellations are judged on the order as it is now, so later updates do not block them.
+    if (stale && request.request_kind !== 'order_cancel') blockers.unshift('This order was updated after Odoo sent the request. Reject it and ask the Odoo team to send the request again.');
     return { ...request, current_order_status: order?.order_status || null, stale, approval_blockers: blockers, can_approve: request.status === 'pending' && !blockers.length };
   }
   const stale = !order || hash(snapshot(order)) !== request.baseline_hash;
   const blockers = order ? approvalBlockers(order, request.payload, request.request_kind) : ['The order no longer exists.'];
-  if (stale) blockers.unshift('The order changed after this request arrived. Reject this request and ask Odoo to send a fresh snapshot.');
+  if (stale) blockers.unshift('This order was updated after Odoo sent the change. Reject it and ask the Odoo team to send the order again.');
   return { ...request, current_order_status: order?.order_status || null, stale, approval_blockers: blockers, can_approve: request.status === 'pending' && !blockers.length };
 }
 async function decideRequest(id, decision, note, actor) {

@@ -3,12 +3,43 @@ import { Activity, ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronRight, Histo
 import { API_BASE_URL } from '../../utils/apiBaseUrl';
 import OdooChangeReview from './OdooChangeReview';
 import SyncRunHistory from './SyncRunHistory';
+import { WHY_FAILED } from './syncFailureText';
 
 const time = value => value ? new Date(value).toLocaleString('en-MY', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 const sourceName = value => ({ odoo_webhook: 'Webhook', fallback_5pm: '5 PM fallback', unknown: 'Not recorded' }[value] || 'Not recorded');
-const statuses = { imported: 'Imported', updated: 'Updated', failed: 'Failed', retrying: 'Retry scheduled', pending_approval: 'Needs approval', rejected: 'Rejected', not_recorded: 'Not recorded', skipped: 'Skipped', unchanged: 'Unchanged', accepted: 'Accepted', previously_reviewed: 'Previously reviewed' };
+const statuses = { imported: 'Imported', appointment_requested: 'Booking received', updated: 'Updated', failed: 'Failed', retrying: 'Retry scheduled', pending_approval: 'Needs approval', rejected: 'Rejected', not_recorded: 'Not recorded', skipped: 'Skipped', unchanged: 'No change', accepted: 'Accepted' };
+// Plain-language text for admins. Server codes and messages stay under "Technical details".
+const TAB_HELP = {
+  incoming: 'Delivery orders Odoo has sent to CE Hub, and what happened the last time each one was sent.',
+  approvals: 'Changes from Odoo to orders already being worked on. Nothing changes until you approve. New bookings are confirmed on the Board, not here.',
+  outgoing: 'Updates CE Hub sends back to Odoo, such as a confirmed or rejected booking.',
+  runs: 'A log of each time data came in from Odoo, either sent by Odoo or collected by the 5 PM fallback.',
+};
+const HAPPENED = {
+  imported: 'A new delivery order from Odoo was added to CE Hub.',
+  appointment_requested: 'Odoo sent this order with a delivery date and time to book. CE Hub saved it.',
+  updated: 'CE Hub saved the changes sent by Odoo.',
+  unchanged: 'Odoo sent something CE Hub already had or an admin had already decided, so nothing changed.',
+  accepted: 'CE Hub received the update from Odoo.',
+  skipped: 'CE Hub did not take this in, usually because it already has this order.',
+  pending_approval: 'Odoo changed an order that is already being worked on. The change is on hold.',
+  rejected: 'An admin rejected the change from Odoo. CE Hub kept the old details.',
+  failed: 'CE Hub could not save what Odoo sent.',
+  retrying: 'There was a temporary connection problem.',
+  not_recorded: 'This order was added before CE Hub started keeping this history.',
+};
+function whatToDo(row) {
+  if (row.sync_status === 'pending_approval' || row.needs_approval) return 'Open "Needs approval", then approve or reject the change.';
+  if (row.sync_status === 'retrying') return 'Nothing yet. CE Hub will try again by itself.';
+  if (row.sync_status === 'rejected') return 'If the change is still needed, ask the Odoo team to correct it and send it again.';
+  if (row.sync_status === 'appointment_requested') return 'If the booking is still waiting, confirm or reject it on the Board.';
+  if (row.sync_status !== 'failed') return 'Nothing to do.';
+  if (row.code === 'APPOINTMENT_REQUEST_PENDING') return 'Confirm or reject the waiting booking on the Board first.';
+  if (row.latest_source === 'fallback_5pm') return 'Have the details corrected in Odoo, then press "Retry failed" in Run history.';
+  return 'Have the details corrected in Odoo, then ask the Odoo team to send this order again.';
+}
 function Badge({ value, children }) {
-  const tone = ['failed', 'dead', 'rejected'].includes(value) ? 'bg-red-50 text-red-700' : ['pending', 'pending_approval', 'retrying'].includes(value) ? 'bg-amber-50 text-amber-800' : ['processed', 'imported', 'updated'].includes(value) ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600';
+  const tone = ['failed', 'dead', 'rejected'].includes(value) ? 'bg-red-50 text-red-700' : ['pending', 'pending_approval', 'retrying'].includes(value) ? 'bg-amber-50 text-amber-800' : ['processed', 'imported', 'updated', 'appointment_requested'].includes(value) ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600';
   return <span className={'inline-flex whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ' + tone}>{children || statuses[value] || value}</span>;
 }
 function Pager({ offset, total, setOffset, size = 10 }) {
@@ -57,8 +88,8 @@ export default function SyncMonitor() {
       <nav aria-label="Sync monitor sections" className="flex gap-1 overflow-x-auto rounded-xl border bg-white p-1">
         {[{ key: 'incoming', label: 'Incoming orders', short: 'Incoming', icon: ArrowDownLeft }, { key: 'approvals', label: 'Needs approval', short: 'Review', icon: ShieldCheck }, { key: 'outgoing', label: 'Outgoing jobs', short: 'Outgoing', icon: ArrowUpRight }, { key: 'runs', label: 'Run history', short: 'Runs', icon: History }].map(item => <button type="button" key={item.key} aria-label={item.label} aria-current={tab === item.key ? 'page' : undefined} onClick={() => setTab(item.key)} className={'flex min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs font-semibold sm:flex-none sm:px-5 sm:text-sm ' + (tab === item.key ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50')}><item.icon size={16} className="hidden sm:block" /><span className="hidden sm:inline">{item.label}</span><span className="sm:hidden">{item.short}</span>{item.key === 'approvals' && outgoing.summary.approvals > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-900">{outgoing.summary.approvals}</span>}{item.key === 'runs' && outgoing.summary.run_issues > 0 && <span className="rounded-full bg-red-100 px-1.5 text-xs text-red-800">{outgoing.summary.run_issues}</span>}</button>)}
       </nav>
+      <p className="!mt-2 px-1 text-xs text-gray-500">{TAB_HELP[tab]}</p>
       {tab === 'incoming' && <>
-        {outgoing.summary.run_issues > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><p>{outgoing.summary.run_issues} run {outgoing.summary.run_issues === 1 ? 'issue' : 'issues'} with no DO listed.</p><button type="button" onClick={() => setTab('runs')} className="font-semibold underline">View run history</button></div>}
         <section aria-label="Incoming orders" className="overflow-hidden rounded-xl border bg-white">
           <div className="flex flex-wrap items-center gap-2 border-b p-3 sm:p-4">
             <label className="relative min-w-[180px] flex-1"><Search size={16} className="absolute left-3 top-2.5 text-gray-400" /><input aria-label="Search incoming orders" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search DO or customer" className="w-full rounded-lg border py-2 pl-9 pr-3 text-sm" /></label>
@@ -77,12 +108,13 @@ export default function SyncMonitor() {
               </tr>
               {open === row.do_ref && <tr><td colSpan={6} className="bg-gray-50 px-4 py-4"><div className="space-y-2 text-xs text-gray-600">
                 {row.preview_only && <p className="text-violet-700">Demo row. Nothing is sent to Odoo.</p>}
-                {row.reason && <p className="font-medium text-red-700">{row.reason}{row.code ? ' (' + row.code + ')' : ''}</p>}
-                {(row.next_action || row.sync_status === 'not_recorded') && <p>{row.next_action || 'Older order: source not recorded.'}</p>}
-                {row.review_note && <p>Review note: {row.review_note}</p>}
-                {row.next_retry_at && <p>Next retry: {time(row.next_retry_at)}</p>}
-                <p>Latest: {sourceName(row.latest_source)} · First import: {row.import_source ? sourceName(row.import_source) : row.order_id ? 'Not recorded' : 'Not imported'}</p>
-                {(row.latest_source || row.source) === 'fallback_5pm' ? <div className="flex flex-wrap items-center gap-2"><span>Fix the issue, then retry from the run history.</span><button type="button" onClick={() => setTab('runs')} className="rounded-lg border bg-white px-3 py-2 font-semibold">Open run history</button></div> : <div className="flex flex-wrap items-center gap-2"><span>Resend from Odoo:</span><code className="rounded border bg-white px-2 py-1">POST /api/webhooks{row.endpoint || '/odoo/order'}</code><span>{row.endpoint === '/odoo/order-cancel' ? 'corrected cancellation' : 'corrected snapshot'}</span></div>}
+                <p><b className="text-gray-900">What happened:</b> {HAPPENED[row.sync_status] || HAPPENED.accepted}{row.sync_status === 'failed' && ' ' + (WHY_FAILED[row.code] || 'Some of the details were missing or not valid.')}</p>
+                <p><b className="text-gray-900">What to do:</b> {whatToDo(row)}</p>
+                {row.review_note && <p>Admin's reason: {row.review_note}</p>}
+                {row.next_retry_at && <p>Next try: {time(row.next_retry_at)}</p>}
+                <p>Last received: {sourceName(row.latest_source)} · First added by: {row.import_source ? sourceName(row.import_source) : row.order_id ? 'Not recorded' : 'Not added yet'}</p>
+                {row.sync_status === 'failed' && row.latest_source === 'fallback_5pm' && <button type="button" onClick={() => setTab('runs')} className="rounded-lg border bg-white px-3 py-2 font-semibold">Open run history</button>}
+                {(row.reason || row.code) && <details><summary className="cursor-pointer text-gray-500">Technical details</summary><p className="mt-1 break-words">{row.reason}{row.code ? ' (' + row.code + ')' : ''}</p>{row.latest_source !== 'fallback_5pm' && <p className="mt-1 font-mono">POST /api/webhooks{row.endpoint || '/odoo/order'}</p>}</details>}
                 {row.needs_approval && <button type="button" onClick={() => setTab('approvals')} className="rounded-lg bg-amber-100 px-3 py-2 font-semibold text-amber-900">Review pending changes</button>}
               </div></td></tr>}
             </React.Fragment>)}</tbody></table></div>
@@ -99,7 +131,7 @@ export default function SyncMonitor() {
           <td className="px-4 py-3 text-xs">{row.payload?.status || row.event_type}</td><td className="px-4 py-3"><Badge value={row.status}>{row.status === 'processed' ? 'Processed' : row.status === 'dead' ? 'Failed' : row.attempts ? 'Retry scheduled' : 'Queued'}</Badge></td>
           <td className="px-4 py-3 text-xs">{row.attempts}</td><td className="whitespace-nowrap px-4 py-3 text-xs text-gray-500">{row.status === 'pending' ? time(row.next_retry_at) : '—'}</td>
           <td className="px-3"><button type="button" aria-label={'Job details for ' + (row.payload?.do_ref || row.id)} aria-expanded={jobOpen === row.id} onClick={() => setJobOpen(jobOpen === row.id ? null : row.id)} className="rounded-lg p-2 hover:bg-gray-100">{jobOpen === row.id ? <ChevronDown size={17} /> : <ChevronRight size={17} />}</button></td>
-        </tr>{jobOpen === row.id && <tr><td colSpan={6} className="space-y-2 bg-gray-50 px-4 py-4 text-xs text-gray-600">{row.last_error && <p className="text-red-700">{row.last_error}</p>}<p>Created {time(row.created_at)} · processed {time(row.processed_at)} · {row.event_type}</p><p>{row.payload?.preview_only ? 'Demo job. Never sent to Odoo.' : row.status === 'dead' ? 'Check the failure and confirm the status in Odoo.' : ''}</p></td></tr>}</React.Fragment>)}</tbody></table></div>
+        </tr>{jobOpen === row.id && <tr><td colSpan={6} className="space-y-2 bg-gray-50 px-4 py-4 text-xs text-gray-600"><p className={row.status === 'dead' ? 'font-medium text-red-700' : ''}>{row.payload?.preview_only ? 'Demo job. Never sent to Odoo.' : row.status === 'processed' ? 'Odoo received this update.' : row.status === 'dead' ? 'CE Hub could not send this update and has stopped trying. Check this order in Odoo and update it there if needed.' : 'This update has not reached Odoo yet. CE Hub will send it automatically.'}</p><p>Created {time(row.created_at)} · Sent {time(row.processed_at)}</p>{row.last_error && <details><summary className="cursor-pointer text-gray-500">Technical details</summary><p className="mt-1 break-words">{row.last_error} ({row.event_type})</p></details>}</td></tr>}</React.Fragment>)}</tbody></table></div>
         {!outgoing.rows.length && !error && <p className="p-10 text-center text-sm text-gray-500">No outgoing jobs match this filter.</p>}
         <Pager offset={jobOffset} total={outgoing.total} setOffset={setJobOffset} />
       </section>}

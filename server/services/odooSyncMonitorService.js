@@ -29,7 +29,8 @@ const BASE = `WITH events AS (
       WHEN latest.outcome = 'pending_approval' AND cr.status = 'rejected' THEN 'rejected'
       WHEN latest.outcome = 'pending_approval' THEN 'pending_approval'
       WHEN latest.outcome IN ('created','synced') THEN 'imported'
-      WHEN latest.outcome = 'updated' THEN 'updated'
+      WHEN latest.outcome IN ('updated','preparation_updated') THEN 'updated'
+      WHEN latest.outcome IN ('previously_received','previously_reviewed') THEN 'unchanged'
       WHEN latest.outcome IS NULL THEN 'not_recorded'
       ELSE latest.outcome END AS sync_status,
     CASE WHEN latest.source = 'fallback_5pm' AND latest.outcome = 'failed' AND latest.run_status IN ('needs_correction', 'retry_exhausted') THEN 'Correct Odoo data/configuration, then use Run history → Retry failed. The original date and recovery deadline are retained.'
@@ -49,7 +50,7 @@ function validateFilters(query) {
   const offset = Number(query.offset || 0), search = String(query.search || '').trim();
   const source = query.source || '', status = query.status || '';
   if (!Number.isInteger(offset) || offset < 0 || search.length > 200 || !['', 'odoo_webhook', 'fallback_5pm', 'unknown'].includes(source)
-    || !['', 'attention', 'imported', 'updated', 'failed', 'retrying', 'pending_approval', 'rejected', 'skipped', 'unchanged', 'accepted', 'previously_reviewed', 'not_recorded'].includes(status)) throw Object.assign(new Error('Invalid monitor filter.'), { status: 400 });
+    || !['', 'attention', 'imported', 'appointment_requested', 'updated', 'failed', 'retrying', 'pending_approval', 'rejected', 'skipped', 'unchanged', 'accepted', 'not_recorded'].includes(status)) throw Object.assign(new Error('Invalid monitor filter.'), { status: 400 });
   return { offset, search, source, status };
 }
 async function incomingOrders(query) {
