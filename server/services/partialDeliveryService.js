@@ -30,6 +30,7 @@ const { runPostDeliverySteps } = require('./deliveryCompletionService');
 const { isOdooManaged } = require('./odooPreparation');
 const { ON_VAN, deliveryBlocker } = require('./deliveryGates');
 const { evidenceFilePath } = require('../middleware/upload');
+const { CREW_SLOT_SELECT, isCrewMember } = require('./orderCrew');
 
 const MAX_REASON_LENGTH = 200;
 
@@ -232,15 +233,6 @@ function composePartialRemarks(orderProducts, plannedLines, driverRemarks) {
   return `${sections.join(' ')}${driver}`;
 }
 
-function isCrewMember(order, employeeId) {
-  const slot = order.time_slots;
-  return [
-    order.employee_id,
-    slot?.lorry_trip?.driver_id, slot?.lorry_trip?.assistant_id,
-    slot?.truck?.driver_id, slot?.truck?.assistant_id,
-  ].some(id => id && id === employeeId);
-}
-
 /**
  * Complete an order as a partial delivery.
  *
@@ -259,12 +251,7 @@ async function completePartialDelivery(orderId, {
     include: {
       order_products: { include: { products: { select: { product_name: true } } } },
       customers: { select: { id: true, full_name: true } },
-      time_slots: {
-        select: {
-          truck:      { select: { driver_id: true, assistant_id: true } },
-          lorry_trip: { select: { driver_id: true, assistant_id: true } },
-        },
-      },
+      time_slots: { select: CREW_SLOT_SELECT },
     },
   });
   if (!order) throw fail(404, 'ORDER_NOT_FOUND', 'Order not found');
