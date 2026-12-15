@@ -212,7 +212,10 @@ function reviewResult(request, order) {
  */
 async function requestAppointmentChange(payload, { cancelOrder = false } = {}) {
   try {
-    const { id, name, request_ref, action, reason, requested_by } = payload || {};
+    // Odoo sends false for a field left blank (info pack 9.4).
+    const blankAsNull = value => (value === false ? null : value);
+    const { id, name, request_ref, action } = payload || {};
+    const reason = blankAsNull(payload?.reason), requested_by = blankAsNull(payload?.requested_by);
     if (!name || !Number.isInteger(id) || id <= 0) throw preparationError('id (stock.picking.id) and name (DO reference) are required.', 'INVALID_APPOINTMENT_CHANGE');
     if (!['edit', 'cancel'].includes(action)) throw preparationError('action must be edit or cancel.', 'INVALID_APPOINTMENT_CHANGE');
     if (typeof request_ref !== 'string' || !request_ref.trim() || request_ref.length > 100) throw preparationError('request_ref must be a non-empty string (max 100).', 'INVALID_APPOINTMENT_CHANGE');

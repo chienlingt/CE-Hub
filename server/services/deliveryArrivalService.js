@@ -5,7 +5,7 @@
 // is queued through the outbox. Completing the delivery then requires it
 // (see deliveryGates.js), and keeps this time instead of overwriting it.
 //
-//   - Who:          the order's driver or assistant (order, trip or truck crew)
+//   - Who:          the order's crew: order, trip, truck or delivery team (orderCrew.js)
 //   - When:         only while the order is out for delivery (Delivering / In Progress)
 //   - Idempotent:   tapping again returns the time already recorded; it never moves
 //   - Odoo:         event SLOT_STATUS_CHANGED with status "Arrived", queued once per order
@@ -14,18 +14,10 @@ const prisma = require('../prismaClient');
 const { enqueueOdooStatusEvent } = require('./odooEventOutbox');
 const { ELIGIBLE_STATUSES } = require('./deliveryFailureService');
 const { upsertEmployeeLocation } = require('./deliveryLifecycleService');
+const { CREW_SLOT_SELECT, isCrewMember } = require('./orderCrew');
 
 const isUuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value || '');
 const fail = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code });
-
-function isCrewMember(order, employeeId) {
-  const slot = order.time_slots;
-  return [
-    order.employee_id,
-    slot?.lorry_trip?.driver_id, slot?.lorry_trip?.assistant_id,
-    slot?.truck?.driver_id, slot?.truck?.assistant_id,
-  ].some(id => id && id === employeeId);
-}
 
 /**
  * @param {string} orderId
@@ -40,12 +32,7 @@ async function markOrderArrived(orderId, { employeeId, latitude, longitude } = {
   const order = await db.orders.findUnique({
     where: { id: orderId },
     include: {
-      time_slots: {
-        select: {
-          truck: { select: { driver_id: true, assistant_id: true } },
-          lorry_trip: { select: { driver_id: true, assistant_id: true } },
-        },
-      },
+      time_slots: { select: CREW_SLOT_SELECT },
     },
   });
   if (!order) throw fail(404, 'ORDER_NOT_FOUND', 'Order not found.');

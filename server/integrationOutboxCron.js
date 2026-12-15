@@ -16,7 +16,8 @@
 //   target: 'odoo'          — SLOT_STATUS_CHANGED → writeOdooDeliveryStatus + writeOdooExtendedFields
 //                             (first event of an attempt posts the attempt Log Note; Delivered
 //                             posts the INT-08/09 result Log Note and attaches the proof files;
-//                             Loaded/Arrived/Delivered also get writeOdooOrderLines)
+//                             Loaded/Arrived also get writeOdooOrderLines; Delivered writes its
+//                             x_delivered_time + x_order_lines_json in the same write as the status)
 //                             ORDER_FAILED (A5.3)     → triggerOdooFailureNotification: x_delivery_status='failed'
 //                                                       + attempt Log Note (FRD INT-07/INT-10) + extended fields
 //                                                       + evidence attachments
@@ -30,7 +31,7 @@
 //   target: 'internal'      — SLOT_DEPARTED / SLOT_ENDED → no-op (logging only)
 
 const {
-  writeOdooDeliveryStatus, writeOdooExtendedFields, writeOdooOrderLines, triggerOdooFailureNotification,
+  writeOdooDeliveryStatus, deliveredResultFields, writeOdooExtendedFields, writeOdooOrderLines, triggerOdooFailureNotification,
   writeOdooAppointmentResult, writeOdooAppointmentDecision, postOdooDeliveryResultNote,
   postOdooAttemptNote, writeOdooDriverChange, attachOdooFiles,
 } = require('./services/odooService');
@@ -69,7 +70,9 @@ async function handleOdoo(row) {
   if (['Loaded', 'Arrived'].includes(status)) assertOutboundLineIdentity(payload);
 
   const reopenFailed = await reopensFailedAttempt(payload);
-  const statusResult = await writeOdooDeliveryStatus(odooRef, status, { reopenFailed });
+  // Delivered carries its result lines in the same write as the status (see deliveredResultFields).
+  const extraFields = status === 'Delivered' ? deliveredResultFields(payload) : {};
+  const statusResult = await writeOdooDeliveryStatus(odooRef, status, { reopenFailed, extraFields });
   if (statusResult?.status_ignored) {
     console.log(`[OutboxWorker] Ignored older status ${status} for ${odooRef}`);
     return;
@@ -77,9 +80,9 @@ async function handleOdoo(row) {
   // FRD INT-07: the first status of each delivery attempt opens its Log Note history.
   if (['Picked', 'Loaded', 'Delivering', 'Arrived'].includes(status)) await postOdooAttemptNote(odooRef, payload);
   await writeOdooExtendedFields(odooRef, payload);
-  // Line JSON (placeholder field, behind ODOO_SEND_EXTENDED_FIELDS, non-fatal); on
-  // Delivered it carries the delivered/undelivered quantities and serials (INT-08/09).
-  if (['Loaded', 'Arrived', 'Delivered'].includes(status)) {
+  // Loaded/Arrived line JSON (behind ODOO_SEND_EXTENDED_FIELDS, non-fatal). Delivered
+  // already wrote its delivered/undelivered/damaged lines with the status above.
+  if (['Loaded', 'Arrived'].includes(status)) {
     await writeOdooOrderLines(odooRef, payload.order_lines, payload.order_line_model);
   }
   // INT-08/09 result record: Log Note on the DO, retried if Odoo refuses it.

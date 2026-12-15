@@ -110,7 +110,7 @@ async function pushDeliveryStatus(odooPickingId, localStatus) {
  * @param {string} odooOrderRef  - DO number stored in orders.odoo_order_ref
  * @param {string} localStatus   - CE Hub status (Picked|Loaded|Arrived|Delivering|Delivered|Failed); Completed is a no-op
  */
-async function writeOdooDeliveryStatus(odooOrderRef, localStatus, { reopenFailed = false } = {}) {
+async function writeOdooDeliveryStatus(odooOrderRef, localStatus, { reopenFailed = false, extraFields = {} } = {}) {
   if (!process.env.ODOO_URL || !odooOrderRef) return null;
 
   const odooStatus = CE_HUB_STATUS_MAP[localStatus];
@@ -124,7 +124,17 @@ async function writeOdooDeliveryStatus(odooOrderRef, localStatus, { reopenFailed
   if (!pickings?.length) return null;
   if (!canAdvanceDeliveryStatus(pickings[0].x_delivery_status, odooStatus, { reopenFailed })) return pickings[0].x_delivery_status === odooStatus ? null : { status_ignored: true };
 
-  return callModel('stock.picking', 'write', [[pickings[0].id], { x_delivery_status: odooStatus }]);
+  return callModel('stock.picking', 'write', [[pickings[0].id], { x_delivery_status: odooStatus, ...extraFields }]);
+}
+
+// The delivered_full / delivered_partial fields (info pack 10.2), written in the same
+// write as x_delivery_status=delivered so whatever Odoo runs on delivered (DOO Done,
+// backorder, RMA move) reads the final result lines, not the Arrived snapshot.
+function deliveredResultFields(payload) {
+  if (process.env.ODOO_SEND_EXTENDED_FIELDS !== 'true') return {};
+  const lines = Array.isArray(payload?.order_lines) ? payload.order_lines : [];
+  if (lines.length) assertOutboundLineIdentity({ order_line_model: payload.order_line_model, order_lines: lines });
+  return { x_delivered_time: payload?.delivered_time || false, ...(lines.length && { x_order_lines_json: JSON.stringify(lines) }) };
 }
 
 // Optional GCA-confirmed failure fields on stock.picking. Each one is written only
@@ -721,6 +731,7 @@ module.exports = {
   callModel,
   pushDeliveryStatus,
   writeOdooDeliveryStatus,
+  deliveredResultFields,
   triggerOdooFailureNotification,
   postOdooDeliveryResultNote,
   deliveryResultNoteLines,

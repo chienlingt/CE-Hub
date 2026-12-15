@@ -308,6 +308,7 @@ async function buildAppointmentPayload(orderId, confirmationStatus, db = prisma)
 
   return {
     do_ref:                   order.odoo_order_ref || null,
+    picking_id:               order.odoo_picking_id ?? null,
     so_ref:                   order.odoo_sales_ref || null,
     cehub_order_id:           order.id,
     request_ref:              order.appointment_request_ref || null,
@@ -342,6 +343,7 @@ function buildAppointmentDecisionPayload(request, order) {
   const slot = order?.time_slots;
   return {
     do_ref:          request.do_ref,
+    picking_id:      order?.odoo_picking_id ?? request.payload?.id ?? null,
     cehub_order_id:  request.order_id,
     request_ref:     request.payload?.request_ref || null,
     request_id:      request.id,
