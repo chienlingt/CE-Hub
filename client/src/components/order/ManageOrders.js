@@ -20,6 +20,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   formatDate,
   formatDateTime,
+  formatRequestedBooking,
   getOrderStatusBadge,
   getRemainingEditTime,
   getTotalProductCount,
@@ -336,7 +337,7 @@ export default function ManageOrders() {
               {columns >= 6 && <th className="w-16 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Items</th>}
               <th className="w-24 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
               {columns >= 8 && <th className="w-28 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Created</th>}
-              {columns >= 8 && <th className="w-28 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preferred</th>}
+              {columns >= 8 && <th className="w-32 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preferred</th>}
               {columns >= 6 && <th className="w-44 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Scheduled</th>}
               <th className="w-32 px-2 sm:px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
             </tr>
@@ -402,6 +403,7 @@ function OrderRow({ order, columns, allOrders, isExpanded, rowRef, onView, onEdi
   const editCheck = isOrderEditable(order, editDeadlineHours);
   const productCount = getTotalProductCount(order.order_products);
   const isPending = order.order_status === 'Pending';
+  const requested = formatRequestedBooking(order);
 
   // Sibling DOs: other orders sharing the same SO reference
   const siblingDOs = order.odoo_sales_ref
@@ -444,8 +446,11 @@ function OrderRow({ order, columns, allOrders, isExpanded, rowRef, onView, onEdi
           {formatDate(order.created_at)}
         </td>}
         {columns >= 8 && <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">
-          {order.preferred_delivery_time_start
-            ? `${order.preferred_delivery_time_start}–${order.preferred_delivery_time_end || ''}`
+          {requested ? <>
+            <div>{requested.day}</div>
+            {requested.session && <div className="text-xs text-gray-400">{requested.session}</div>}
+          </> : order.customers?.preferred_delivery_time_start
+            ? `${order.customers.preferred_delivery_time_start}–${order.customers.preferred_delivery_time_end || ''}`
             : '-'}
         </td>}
         {columns >= 6 && <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">
