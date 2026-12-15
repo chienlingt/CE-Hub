@@ -36,7 +36,6 @@ import ScheduleWorkspace from './admin/schedule/ScheduleWorkspace';
 import ScheduleApproval from './admin/schedule/ScheduleApproval';
 import SchedulerSettings from './admin/schedule/SchedulerSettings';
 import EmployeePerformance from './admin/dashboard/EmployeePerformance';
-import OrderPerformance from './admin/dashboard/OrderPerformance';
 import MyPerformance from './employee/MyPerformance';
 import ItemPoints from './admin/info/ItemPoints';
 import FleetAvailability from './admin/info/FleetAvailability';
@@ -109,7 +108,6 @@ const Layout = () => {
         { id: 'overview',              label: 'Overview',            path: '',                    component: Overview          },
         { id: 'live-ops',              label: 'Live Deliveries',     path: 'live-ops',            component: LiveDeliveries    },
         { id: 'employee-performance',  label: 'Employee Performance', path: 'employee-performance', component: EmployeePerformance },
-        { id: 'orders',                label: 'Orders',              path: 'order',               component: OrderPerformance  },
       ],
     },
     driver: {
