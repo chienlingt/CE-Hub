@@ -14,6 +14,8 @@
 //               team whose driver is blocked is blocked too; an installer team
 //               is blocked when every installer is. Otherwise the team stays
 //               available, short of that person.
+// A staff member's weekly off day (employees.off_day) counts the same as a
+// full-day leave row for that person: see memberOut.
 // Rows saved in one submission share group_id and are listed as one block-off.
 
 const { APPOINTMENT_SESSIONS, sessionForWindow } = require('./odooAppointmentSessions');
@@ -76,6 +78,41 @@ function toneKey(tone) {
 /** Delivery teams have "delivery" in team_type; every other team is an installer team. */
 function teamKind(teamType) {
   return String(teamType ?? '').toLowerCase().includes('delivery') ? 'delivery' : 'installer';
+}
+
+// ------------------------------------------------------------------ weekly off day
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first, for display
+
+/**
+ * Does an off_day value cover dateKey's weekday? The value is free text from
+ * before this was validated ("Sunday", "Sun", "Saturday & Sunday") or the
+ * normalised "Saturday, Sunday"; the three-letter prefixes never overlap.
+ */
+function offDayMatches(offDay, dateKey) {
+  const raw = String(offDay ?? '').toLowerCase();
+  if (!raw.trim() || !isDateKey(dateKey)) return false;
+  const day = WEEKDAYS[new Date(`${dateKey}T00:00:00Z`).getUTCDay()].toLowerCase();
+  return raw.includes(day.slice(0, 3));
+}
+
+/**
+ * off_day as sent by the Employee form: null, '', a list of weekdays or text
+ * like "Sat, Sun". → { value: 'Saturday, Sunday' | null } or { error }.
+ */
+function normalizeOffDay(input) {
+  if (input === undefined || input === null) return { value: null };
+  const parts = (Array.isArray(input) ? input : String(input).split(/[,&/;]|\band\b/i))
+    .map(p => String(p ?? '').trim().toLowerCase())
+    .filter(Boolean);
+  const days = new Set();
+  for (const part of parts) {
+    const i = WEEKDAYS.findIndex(d => d.toLowerCase() === part || d.toLowerCase().slice(0, 3) === part);
+    if (i < 0) return { error: `"${part}" is not a weekday` };
+    days.add(i);
+  }
+  return { value: days.size ? WEEK_ORDER.filter(i => days.has(i)).map(i => WEEKDAYS[i]).join(', ') : null };
 }
 
 // ------------------------------------------------------------------ validation
@@ -209,8 +246,27 @@ function staffBlock(employeeId, dateKey, session, rows = []) {
   return rows.find(r => rowCovers(r, dateKey, session) && rowBlocksEmployee(r, employeeId)) ?? null;
 }
 
+/** Stand-in row for a weekly off day: full day, every session, reason off_day. */
+function offDayRow(member, dateKey) {
+  return {
+    id: null, group_id: null, resource_type: 'employee', resource_id: member.id, scope_value: null,
+    sessions: [...SESSIONS], start_date: dateKey, end_date: dateKey, reason: 'off_day', note: null,
+  };
+}
+
 /**
- * A team as an id, or { id, kind, members: [{ id, name, role }] } (loadTeams).
+ * Why a staff member ({ id, off_day }) is out on dateKey/session: their leave
+ * or MC row first, else their weekly off day (as offDayRow), else null.
+ */
+function memberOut(member, dateKey, session, rows = []) {
+  if (!member?.id) return null;
+  const row = staffBlock(member.id, dateKey, session, rows);
+  if (row) return row;
+  return offDayMatches(member.off_day, dateKey) ? offDayRow(member, dateKey) : null;
+}
+
+/**
+ * A team as an id, or { id, kind, members: [{ id, name, role, off_day }] } (loadTeams).
  * Delivery: the driver is the member with role Driver. Installer: every member.
  */
 function teamCrew(team) {
@@ -222,8 +278,8 @@ function teamCrew(team) {
 
 /**
  * Row blocking this team on dateKey/session, or null: a fleet or team row, the
- * driver's staff row (delivery), or — when every installer is out — the first
- * installer's staff row. A staff row comes back with `staff: { id, name, role }`.
+ * driver's leave/MC or weekly off day (delivery), or — when every installer is
+ * out — the first installer's. A staff row comes back with `staff: { id, name, role }`.
  */
 function teamBlock(team, dateKey, session, rows = []) {
   const crew = teamCrew(team);
@@ -231,11 +287,11 @@ function teamBlock(team, dateKey, session, rows = []) {
   const own = rows.find(r => rowCovers(r, dateKey, session) && rowBlocksTeam(r, crew.id));
   if (own) return own;
   if (crew.driver) {
-    const row = staffBlock(crew.driver.id, dateKey, session, rows);
+    const row = memberOut(crew.driver, dateKey, session, rows);
     if (row) return { ...row, staff: { id: crew.driver.id, name: crew.driver.name, role: crew.driver.role } };
   }
   if (crew.installers.length) {
-    const out = crew.installers.map(m => ({ m, row: staffBlock(m.id, dateKey, session, rows) }));
+    const out = crew.installers.map(m => ({ m, row: memberOut(m, dateKey, session, rows) }));
     if (out.every(x => x.row)) return { ...out[0].row, staff: { id: out[0].m.id, name: out[0].m.name, role: out[0].m.role } };
   }
   return null;
@@ -353,6 +409,9 @@ module.exports = {
   klDateSession,
   toneKey,
   teamKind,
+  WEEKDAYS,
+  offDayMatches,
+  normalizeOffDay,
   validateBlockoffGroup,
   expandGroup,
   rowCovers,
@@ -361,6 +420,7 @@ module.exports = {
   rowBlocksEmployee,
   truckBlock,
   staffBlock,
+  memberOut,
   teamBlock,
   availableTruckCount,
   fleetClosed,

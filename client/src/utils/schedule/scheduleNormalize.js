@@ -64,7 +64,7 @@ export function normalizeTruck(raw) {
     // Not a column yet — the Phase-3 migration adds it. Null means "unknown",
     // which the UI must render as "—" rather than zero.
     maxPayloadKg: num(first(raw?.max_payload_kg, raw?.maxPayloadKg)),
-    offDay: str(first(raw?.off_day, raw?.offDay)),
+    // trucks.off_day is no longer read: the weekly off day is per staff member.
     driverId: str(first(raw?.driver_id, raw?.driverId)),
     assistantId: str(first(raw?.assistant_id, raw?.assistantId)),
   };
@@ -81,7 +81,21 @@ export function normalizeEmployee(raw) {
     roleName: str(roleName) ?? '',
     activeFlag: bool(first(raw?.active_flag, raw?.activeFlag), true),
     phone: str(first(raw?.contact_number, raw?.phone)),
+    // Weekly off day(s), e.g. "Wednesday" or "Saturday, Sunday".
+    offDay: str(first(raw?.off_day, raw?.offDay)),
   };
+}
+
+/**
+ * The team's crew with names and weekly off days, so the availability rules
+ * (fleetRules.teamBlock) can tell who is off without the employee table.
+ */
+export function withCrew(team, employeesById = {}) {
+  const crew = team.memberIds
+    .map(id => employeesById[id])
+    .filter(Boolean)
+    .map(e => ({ id: e.id, name: e.name, offDay: e.offDay ?? null }));
+  return { ...team, crew };
 }
 
 export function normalizeTeam(raw, assignments = []) {
@@ -276,8 +290,10 @@ export function normalizeSnapshot(raw = {}) {
   const slots = (raw.slots ?? raw.timeSlots ?? []).map(normalizeSlot).filter(s => s.id);
   const orders = (raw.orders ?? []).map(o => normalizeOrder(o, itemsByOrderId)).filter(o => o.id);
   const trucks = (raw.trucks ?? []).map(normalizeTruck).filter(t => t.id);
-  const teams = (raw.teams ?? []).map(t => normalizeTeam(t, assignments)).filter(t => t.id);
   const employees = (raw.employees ?? []).map(normalizeEmployee).filter(e => e.id);
+  const employeesById = byId(employees);
+  const teams = (raw.teams ?? []).map(t => normalizeTeam(t, assignments)).filter(t => t.id)
+    .map(t => withCrew(t, employeesById));
   const buildings = (raw.buildings ?? []).map(normalizeBuilding).filter(b => b.id);
   const customers = (raw.customers ?? []).map(normalizeCustomer).filter(c => c.id);
   const products = (raw.products ?? []).map(normalizeProduct).filter(p => p.id);

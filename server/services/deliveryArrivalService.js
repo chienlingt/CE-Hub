@@ -8,6 +8,7 @@
 //   - Who:          the order's crew: order, trip, truck or delivery team (orderCrew.js)
 //   - When:         only while the order is out for delivery (Delivering / In Progress)
 //   - Idempotent:   tapping again returns the time already recorded; it never moves
+//   - Atomic:       the arrival time and the queued Odoo event commit together, or neither does
 //   - Odoo:         event SLOT_STATUS_CHANGED with status "Arrived", queued once per order
 
 const prisma = require('../prismaClient');
@@ -47,28 +48,29 @@ async function markOrderArrived(orderId, { employeeId, latitude, longitude } = {
     throw fail(409, 'INELIGIBLE_STATUS', `Cannot mark arrival: the order is "${order.order_status}". It must be out for delivery.`);
   }
 
+  // The arrival time and the Odoo "Arrived" outbox row are saved together: if queuing the
+  // message fails, the arrival is rolled back too and the driver sees an error and taps
+  // again. Saving them apart lost the message for good, because a second tap returns
+  // "already arrived" without queuing anything. Odoo itself is still told later, by the
+  // outbox worker, never inline.
   const now = new Date();
-  const claimed = await db.orders.updateMany({
-    where: { id: orderId, actual_arrival_date_time: null, order_status: { in: ELIGIBLE_STATUSES } },
-    data: { actual_arrival_date_time: now, updated_at: now },
-  });
-  const fresh = await db.orders.findUnique({ where: { id: orderId } });
-  if (claimed.count === 0) {
-    if (fresh?.actual_arrival_date_time) return { order: fresh, arrivedAt: fresh.actual_arrival_date_time, alreadyArrived: true };
-    throw fail(409, 'INELIGIBLE_STATUS', 'The order changed while marking arrival; reload and retry.');
-  }
-
-  await upsertEmployeeLocation(employeeId, latitude, longitude);
-
-  // Odoo is told through the outbox, never inline. A failure here must not undo the arrival.
-  if (fresh.odoo_order_ref) {
-    try {
-      await deps.enqueueOdooStatusEvent(db, orderId, 'Arrived');
-    } catch (error) {
-      console.error('[Arrival] Odoo enqueue failed (arrival is saved):', error.message);
+  const result = await db.$transaction(async tx => {
+    const claimed = await tx.orders.updateMany({
+      where: { id: orderId, actual_arrival_date_time: null, order_status: { in: ELIGIBLE_STATUSES } },
+      data: { actual_arrival_date_time: now, updated_at: now },
+    });
+    const fresh = await tx.orders.findUnique({ where: { id: orderId } });
+    if (claimed.count === 0) {
+      if (fresh?.actual_arrival_date_time) return { order: fresh, arrivedAt: fresh.actual_arrival_date_time, alreadyArrived: true };
+      throw fail(409, 'INELIGIBLE_STATUS', 'The order changed while marking arrival; reload and retry.');
     }
-  }
-  return { order: fresh, arrivedAt: now, alreadyArrived: false };
+    if (fresh.odoo_order_ref) await deps.enqueueOdooStatusEvent(tx, orderId, 'Arrived');
+    return { order: fresh, arrivedAt: now, alreadyArrived: false };
+  }, { timeout: 15000 });
+
+  // Best effort, after the commit: a failed location save never undoes the arrival.
+  if (!result.alreadyArrived) await upsertEmployeeLocation(employeeId, latitude, longitude);
+  return result;
 }
 
 module.exports = { markOrderArrived, isCrewMember };

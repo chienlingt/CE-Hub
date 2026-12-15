@@ -1,8 +1,10 @@
 // B.1 responsibility: "Check team and truck availability".
 //
 // Two sources of unavailability:
-//   1. trucks.off_day — a free-text weekday name that exists in the schema today
-//      (e.g. "Sunday"), applying every week.
+//   1. Weekly off days — employees.off_day, per staff member (e.g. "Wednesday").
+//      A delivery team is off the road on its driver's off day; an assistant's
+//      off day only leaves it short-staffed (teamShortStaffOn). trucks.off_day
+//      is no longer read.
 //   2. Block-offs — public holidays, leave, MC, events and maintenance, set
 //      under Information › Fleet Availability and stored in resource_blockoffs
 //      (GET /api/scheduler/blockoffs). The gateway puts them on config.blockoffs.
@@ -11,25 +13,11 @@
 //      installer, is), for one or more sessions; matching is shared with
 //      utils/fleet/fleetRules.js.
 
-import { parseDateKey } from './weekRange';
-import { truckBlock, teamBlock } from '../fleet/fleetRules';
-
-const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-
-/** Does `off_day` (free text, possibly comma-separated) cover this date? */
-export function truckOffDayMatches(truck, dateKey) {
-  const raw = String(truck?.offDay ?? '').toLowerCase().trim();
-  if (!raw) return false;
-  const d = parseDateKey(dateKey);
-  if (!d) return false;
-  const weekday = WEEKDAY_NAMES[d.getDay()];
-  // Substring rather than equality: real values include "Sunday",
-  // "Sun", and "Saturday & Sunday".
-  return raw.includes(weekday) || raw.includes(weekday.slice(0, 3));
-}
+import { truckBlock, teamBlock, teamShortStaff, teamMembersOut, memberOut, reasonLabel } from '../fleet/fleetRules';
 
 const REASON_LABELS = {
   public_holiday: 'Public holiday', leave: 'Leave', mc: 'MC', event: 'Event', maintenance: 'Maintenance', other: 'Blocked',
+  off_day: 'Off day',
 };
 
 /**
@@ -58,26 +46,57 @@ export function truckAvailableOn(truck, dateKey, config = {}, session) {
 
   const blocked = blockoffFor('truck', truck.id, dateKey, config.blockoffs, { tone: truck.tone ?? null, session });
   if (blocked) return { available: false, reason: blockoffReason(blocked) };
-  if (truckOffDayMatches(truck, dateKey)) {
-    return { available: false, reason: `Off day (${truck.offDay})` };
-  }
   return { available: true, reason: null };
 }
 
+/** "Driver Zaidi", or the role alone when the name is unknown. */
+const staffLabel = staff => [staff.role && staff.role !== 'Member' ? staff.role : null, staff.name].filter(Boolean).join(' ') || 'Staff';
+
+/** [{ member, row }] → "Off day (Driver Afizi, Assistant Fendy) · MC (Helper Ali)", one group per reason. */
+function crewOutReason(out) {
+  const groups = new Map();
+  out.forEach(({ member, row }) => {
+    const label = blockoffReason({ ...row, note: null });
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(staffLabel(member));
+  });
+  return [...groups.entries()].map(([label, names]) => `${label} (${names.join(', ')})`).join(' · ');
+}
+
 /**
- * Dated MC/leave comes from block-offs; `available_flag` is the standing switch.
+ * Dated MC/leave comes from block-offs and the weekly off day from each
+ * member's offDay; `available_flag` is the standing switch.
  * @returns {{available: boolean, reason: string|null}}
  */
 export function teamAvailableOn(team, dateKey, config = {}, session) {
   if (!team) return { available: true, reason: null };
 
-  const blocked = Array.isArray(config.blockoffs) && team.id ? teamBlock(team, dateKey, session, config.blockoffs) : null;
-  if (blocked) {
-    const who = !blocked.staff ? '' : blocked.staff.role === 'Driver' ? ' (driver out)' : ' (all installers out)';
-    return { available: false, reason: `${blockoffReason(blocked)}${who}` };
+  const rows = config.blockoffs ?? [];
+  const blocked = team.id ? teamBlock(team, dateKey, session, rows) : null;
+  if (blocked?.staff) {
+    // Name everyone on the crew who is out, not just the one who took the team
+    // out: "Off day (Driver Afizi, Assistant Fendy) · MC (Helper Ali)".
+    return { available: false, reason: crewOutReason(teamMembersOut(team, dateKey, session, rows)) };
   }
+  if (blocked) return { available: false, reason: blockoffReason(blocked) };
   if (team.availableFlag === false) {
     return { available: false, reason: 'Marked unavailable' };
   }
   return { available: true, reason: null };
+}
+
+/**
+ * Crew out on dateKey (leave, MC, weekly off day) while the team still runs:
+ * [{ id, name, role, reason, label }], label like "Off day" or "MC".
+ */
+export function teamShortStaffOn(team, dateKey, config = {}, session) {
+  if (!team?.id) return [];
+  return teamShortStaff(team, dateKey, session, config.blockoffs ?? [])
+    .map(({ member, row }) => ({ id: member.id, name: member.name, role: member.role, reason: row.reason, label: reasonLabel(row.reason) }));
+}
+
+/** Why one staff member ({ id, offDay }) is out on dateKey: "Off day", "MC", "Leave" — or null. */
+export function staffOutLabel(employee, dateKey, config = {}, session) {
+  const row = memberOut(employee, dateKey, session, config.blockoffs ?? []);
+  return row ? reasonLabel(row.reason) : null;
 }

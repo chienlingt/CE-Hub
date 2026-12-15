@@ -11,6 +11,8 @@
 //               team whose driver is out is blocked; an installer team is
 //               blocked when every installer is out. Otherwise the team stays
 //               available but short-staffed.
+// A staff member's weekly off day (employees.off_day → member.offDay) counts
+// the same as a full-day leave row for that person: see memberOut.
 
 export const SESSIONS = [
   { id: 'morning', label: 'Morning', start: '10:00', end: '13:00' },
@@ -28,7 +30,9 @@ export const REASONS = [
   { id: 'maintenance', label: 'Maintenance' },
   { id: 'other', label: 'Other' },
 ];
-const REASON_LABEL = Object.fromEntries(REASONS.map(r => [r.id, r.label]));
+// off_day is not a block-off reason anyone picks: it marks a staff member's
+// weekly off day (see memberOut).
+const REASON_LABEL = { ...Object.fromEntries(REASONS.map(r => [r.id, r.label])), off_day: 'Off day' };
 export const reasonLabel = id => REASON_LABEL[id] ?? 'Blocked';
 
 export const sessionLabel = id => SESSION_BY_ID[id]?.label ?? id;
@@ -61,6 +65,35 @@ export const weekday = key => utc(key).getUTCDay();
 export const formatDay = key => { const d = utc(key); return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
 export const formatShort = key => { const d = utc(key); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
 export const formatRange = (from, to) => (from === to ? formatDay(from) : `${formatShort(from)} – ${formatShort(to)}`);
+
+// ------------------------------------------------------------------ weekly off day
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Monday first, for pickers and labels. */
+export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+/** The weekday indexes (0 = Sunday) an off_day value names; same reading as offDayMatches. */
+export function offDayIndexes(offDay) {
+  const raw = String(offDay ?? '').toLowerCase();
+  return WEEKDAYS.map((d, i) => (raw.includes(d.slice(0, 3).toLowerCase()) ? i : -1)).filter(i => i >= 0);
+}
+
+/** Weekday indexes → the stored value, "Saturday, Sunday" (null for none). */
+export const offDayValue = indexes => {
+  const set = new Set(indexes);
+  const list = WEEK_ORDER.filter(i => set.has(i)).map(i => WEEKDAYS[i]);
+  return list.length ? list.join(', ') : null;
+};
+
+/**
+ * Does an off_day value cover dateKey's weekday? Free text from before it was
+ * validated ("Sun", "Saturday & Sunday") still works: the three-letter
+ * prefixes never overlap. Same rule as server offDayMatches.
+ */
+export function offDayMatches(offDay, dateKey) {
+  if (!dateKey || !String(offDay ?? '').trim()) return false;
+  return offDayIndexes(offDay).includes(utc(dateKey).getUTCDay());
+}
 
 // ------------------------------------------------------------------ resources
 
@@ -149,10 +182,27 @@ export const rowBlocksEmployee = (row, employeeId) =>
 export const staffBlock = (employeeId, dateKey, session, rows = []) =>
   (Array.isArray(rows) ? rows : []).find(r => rowCovers(r, dateKey, session) && rowBlocksEmployee(r, employeeId)) ?? null;
 
+/** Stand-in row for a weekly off day: full day, every session, reason off_day. */
+const offDayRow = (member, dateKey) => ({
+  id: null, groupId: null, resourceType: 'employee', resourceId: member.id, scopeValue: null,
+  sessions: [...SESSION_IDS], startDate: dateKey, endDate: dateKey, reason: 'off_day', note: null,
+});
+
+/**
+ * Why a staff member ({ id, offDay }) is out on dateKey/session: their leave or
+ * MC row first, else their weekly off day, else null. Same as server memberOut.
+ */
+export function memberOut(member, dateKey, session, rows = []) {
+  if (!member?.id) return null;
+  return staffBlock(member.id, dateKey, session, rows)
+    ?? (offDayMatches(member.offDay, dateKey) ? offDayRow(member, dateKey) : null);
+}
+
 /**
  * A team's crew from either shape: Fleet Availability teams
- * ({ kind, members: [{ id, name, role }] }) or schedule teams
- * ({ type, primaryDriverId, memberIds }). A bare id has no crew.
+ * ({ kind, members: [{ id, name, role, offDay }] }) or schedule teams
+ * ({ type, primaryDriverId, memberIds, crew }), where `crew` carries each
+ * member's name and off day (scheduleNormalize). A bare id has no crew.
  */
 function teamCrew(team) {
   if (!team || typeof team !== 'object') return { id: team ?? null, driver: null, installers: [], members: [] };
@@ -163,7 +213,9 @@ function teamCrew(team) {
   }
   const installer = team.type != null && !String(team.type).toLowerCase().includes('delivery');
   const ids = [...new Set([team.primaryDriverId, team.assistantDriverId, ...(team.memberIds ?? [])].filter(Boolean))];
-  const members = ids.map(id => ({ id, name: null, role: id === team.primaryDriverId ? 'Driver' : 'Member' }));
+  const info = new Map((team.crew ?? []).map(m => [m.id, m]));
+  const roleOf = id => (id === team.primaryDriverId ? 'Driver' : id === team.assistantDriverId ? 'Assistant' : 'Member');
+  const members = ids.map(id => ({ id, name: info.get(id)?.name ?? null, role: roleOf(id), offDay: info.get(id)?.offDay ?? null }));
   if (installer) return { id: team.id, driver: null, installers: members, members };
   return { id: team.id, driver: team.primaryDriverId ? members[0] : null, installers: [], members };
 }
@@ -172,7 +224,7 @@ const withStaff = (row, m) => ({ ...row, staff: { id: m.id, name: m.name, role: 
 
 /**
  * Row blocking this team on dateKey/session, or null: a fleet or team row, the
- * driver's leave/MC (delivery), or every installer's (installer). A staff row
+ * driver's leave/MC or weekly off day (delivery), or every installer's (installer). A staff row
  * comes back with `staff: { id, name, role }`. Pass the team object, not just
  * its id, for the staff rules to apply.
  */
@@ -183,22 +235,61 @@ export function teamBlock(team, dateKey, session, rows = []) {
   const own = list.find(r => rowCovers(r, dateKey, session) && rowBlocksTeam(r, crew.id));
   if (own) return own;
   if (crew.driver) {
-    const row = staffBlock(crew.driver.id, dateKey, session, list);
+    const row = memberOut(crew.driver, dateKey, session, list);
     if (row) return withStaff(row, crew.driver);
   }
   if (crew.installers.length) {
-    const out = crew.installers.map(m => ({ m, row: staffBlock(m.id, dateKey, session, list) }));
+    const out = crew.installers.map(m => ({ m, row: memberOut(m, dateKey, session, list) }));
     if (out.every(x => x.row)) return withStaff(out[0].row, out[0].m);
   }
   return null;
 }
 
+/** Everyone on the team out on dateKey/session (leave, MC, off day), driver first: [{ member, row }]. */
+export function teamMembersOut(team, dateKey, session, rows = []) {
+  return teamCrew(team).members
+    .map(member => ({ member, row: memberOut(member, dateKey, session, rows) }))
+    .filter(x => x.row);
+}
+
 /** Staff out on dateKey/session while their team still runs: [{ member, row }]. */
 export function teamShortStaff(team, dateKey, session, rows = []) {
   if (teamBlock(team, dateKey, session, rows)) return [];
-  return teamCrew(team).members
-    .map(member => ({ member, row: staffBlock(member.id, dateKey, session, rows) }))
-    .filter(x => x.row);
+  return teamMembersOut(team, dateKey, session, rows);
+}
+
+/**
+ * Everyone out on dateKey/session — leave, MC or weekly off day — across the
+ * teams, once each: [{ id, name, role, team, reason, teamOut }], where teamOut
+ * says their absence takes the team off the road. For hover text.
+ */
+export function staffOut(teams, dateKey, session, rows = []) {
+  const seen = new Map();
+  (teams ?? []).forEach(team => {
+    const block = teamBlock(team, dateKey, session, rows);
+    teamCrew(team).members.forEach(member => {
+      if (seen.has(member.id)) return;
+      const row = memberOut(member, dateKey, session, rows);
+      if (!row) return;
+      seen.set(member.id, {
+        id: member.id, name: member.name, role: member.role, team: team.name ?? null,
+        reason: row.reason, teamOut: Boolean(block?.staff) && block.staff.id === member.id,
+      });
+    });
+  });
+  return [...seen.values()];
+}
+
+/** "Off day: Driver Zaidi (Team 3, team off), Assistant Fendy (Team 3)\nMC: …" — one line per reason. */
+export function staffOutText(out = []) {
+  const byReason = new Map();
+  out.forEach(p => {
+    const who = `${p.role && p.role !== 'Member' ? `${p.role} ` : ''}${p.name ?? 'Unnamed'}`;
+    const where = [p.team, p.teamOut ? 'team off' : null].filter(Boolean).join(', ');
+    if (!byReason.has(p.reason)) byReason.set(p.reason, []);
+    byReason.get(p.reason).push(where ? `${who} (${where})` : who);
+  });
+  return [...byReason.entries()].map(([reason, names]) => `${reasonLabel(reason)}: ${names.join(', ')}`).join('\n');
 }
 
 /** "Maintenance: Gearbox service", or "MC (Driver Razif): fever" when a staff member takes the team out. */
@@ -215,10 +306,11 @@ export const blockText = row => {
 export function sessionSummary(trucks, teams, rows, dateKey, session) {
   const trucksAvailable = trucks.filter(t => !truckBlock(t, dateKey, session, rows)).length;
   const teamsAvailable = teams.filter(t => !teamBlock(t, dateKey, session, rows)).length;
+  const out = staffOut(teams, dateKey, session, rows);
   let level = 'ok';
   if (trucks.length && trucksAvailable === 0) level = 'none';
   else if (trucksAvailable < trucks.length || teamsAvailable < teams.length) level = 'some';
-  return { trucksAvailable, trucksTotal: trucks.length, teamsAvailable, teamsTotal: teams.length, level };
+  return { trucksAvailable, trucksTotal: trucks.length, teamsAvailable, teamsTotal: teams.length, level, staffOut: out };
 }
 
 export function buildGrid(trucks, teams, rows, fromKey, days = 14) {

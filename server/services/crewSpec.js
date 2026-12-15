@@ -10,7 +10,7 @@
 // employee role name contains "install" (same rule as the client's skillRules.js).
 // Each delivery team keeps its own truck (teams.truck_id).
 
-const { truckBlock, teamBlock, staffBlock } = require('./fleetAvailabilitySpec');
+const { truckBlock, teamBlock, memberOut } = require('./fleetAvailabilitySpec');
 
 const isInstallerRole = (roleName) => String(roleName ?? '').toLowerCase().includes('install');
 
@@ -26,7 +26,7 @@ function crewStatus(team, dateKey, session, blockoffs = []) {
   if (teamBlock(team, dateKey, session, blockoffs)) return { usable: false, has_installer: false, reason: 'TEAM_BLOCKED' };
   if (truckBlock(team.truck, dateKey, session, blockoffs)) return { usable: false, has_installer: false, reason: 'TRUCK_BLOCKED' };
   const hasInstaller = (team.members ?? []).some(m => isInstallerRole(m.role_name)
-    && !staffBlock(m.id, dateKey, session, blockoffs));
+    && !memberOut(m, dateKey, session, blockoffs));
   return { usable: true, has_installer: hasInstaller, reason: null };
 }
 

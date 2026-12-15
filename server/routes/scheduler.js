@@ -391,13 +391,15 @@ router.put('/installation-schedules/:id', requireReviewAdmin, async (req, res) =
         const rows = await prisma.resource_blockoffs.findMany({
           where: { start_date: { lte: new Date(`${when.date}T00:00:00Z`) }, end_date: { gte: new Date(`${when.date}T00:00:00Z`) } },
         });
-        const team = rows.length ? (await loadTeams()).find(t => t.id === installation_team_id) : null;
+        // Loaded even without block-off rows: installers' weekly off days block too.
+        const team = (await loadTeams()).find(t => t.id === installation_team_id);
         const block = teamBlock(team ?? installation_team_id, when.date, when.session, rows);
         if (block) {
           const who = block.staff ? ` (${block.staff.name})` : '';
+          const reason = block.reason === 'off_day' ? 'weekly off day' : block.reason;
           return res.status(400).json({
             success: false, code: 'TEAM_BLOCKED',
-            error: `This team is blocked on ${when.date} (${when.session}): ${block.reason}${who}${block.note ? ` - ${block.note}` : ''}.`,
+            error: `This team is blocked on ${when.date} (${when.session}): ${reason}${who}${block.note ? ` - ${block.note}` : ''}.`,
           });
         }
       }

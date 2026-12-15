@@ -48,6 +48,7 @@ export default function BoardCell({ cell, verdict, label, highlighted = false })
   return (
     <td
       ref={setNodeRef}
+      title={dragActive ? undefined : (cell.hint ?? undefined)}
       className={[
         'group relative border border-gray-200 p-1 align-top transition-opacity',
         meta.className,

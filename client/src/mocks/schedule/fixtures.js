@@ -176,13 +176,13 @@ export const TRUCKS = [
   { ...truck('tk-04', 'WAB 2202', 3) },
   { ...truck('tk-05', 'WAB 2203', 3) },
   { ...truck('tk-06', 'WAB 2204', 3) },
-  { ...truck('tk-07', 'WAB 2205', 3), off_day: 'Sunday' },
+  { ...truck('tk-07', 'WAB 2205', 3) },
   { ...truck('tk-08', 'WAB 2206', 3) },
   { ...truck('tk-09', 'WAB 2207', 3) },
   { ...truck('tk-10', 'WCD 3302', 1) },
   { ...truck('tk-11', 'WCD 3303', 1) },
   { ...truck('tk-12', 'WCD 3304', 1) },
-  { ...truck('tk-13', 'WCD 3305', 1), off_day: 'Wednesday' },
+  { ...truck('tk-13', 'WCD 3305', 1) },
   { ...truck('tk-14', 'WCD 3306', 1) },
   { ...truck('tk-15', 'WCD 3307', 1) },
   { ...truck('tk-16', 'WCD 3308', 1) },
@@ -194,6 +194,11 @@ export const TRUCKS = [
 ];
 
 // --- Crews -------------------------------------------------------------------
+// Weekly off days (employees.off_day). e-15 drives tk-07 and e-25 drives tk-13,
+// so those lorries' crews are off the road that day; e-26 is tk-13's assistant,
+// so on Thursdays that crew runs short-staffed.
+const EXTRA_OFF_DAYS = { 'e-15': 'Sunday', 'e-25': 'Wednesday', 'e-26': 'Thursday' };
+
 // Installer capability is inferred from role name, which is how
 // server/services/scheduler.js:499 already does it.
 export const EMPLOYEES = [
@@ -226,6 +231,7 @@ export const EMPLOYEES = [
     // delivery-only teams are both present across the fleet.
     role: { name: i % 3 === 1 ? 'Installer' : 'Delivery Team' },
     contact_number: `012-3330${String(i + 15).padStart(3, '0')}`,
+    ...(EXTRA_OFF_DAYS[`e-${String(i + 15).padStart(2, '0')}`] ? { off_day: EXTRA_OFF_DAYS[`e-${String(i + 15).padStart(2, '0')}`] } : {}),
   })),
 ];
 

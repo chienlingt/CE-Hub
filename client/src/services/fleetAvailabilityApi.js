@@ -33,7 +33,7 @@ export const teamFromServer = t => ({
   kind: t.kind,
   availableFlag: t.available_flag !== false,
   truck: t.truck ? { id: t.truck.id, plate: t.truck.plate_no } : null,
-  members: (t.members ?? []).map(m => ({ id: m.id, name: m.name, role: m.role })),
+  members: (t.members ?? []).map(m => ({ id: m.id, name: m.name, role: m.role, offDay: m.off_day ?? null })),
 });
 
 export const rowFromServer = r => ({

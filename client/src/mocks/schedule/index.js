@@ -25,6 +25,7 @@ import { buildWorkingRange, parseDateKey } from '../../utils/schedule/weekRange'
 import { SLOT_WINDOWS } from '../../utils/schedule/slotWindows';
 import { DEFAULT_SCHEDULE_CONFIG } from '../../utils/schedule/gracePeriod';
 import { normalizeSnapshot } from '../../utils/schedule/scheduleNormalize';
+import { offDayMatches } from '../../utils/fleet/fleetRules';
 import {
   ZONES, PRODUCTS, BUILDINGS, TRUCKS, EMPLOYEES, TEAMS,
   EMPLOYEE_TEAM_ASSIGNMENTS, CUSTOMERS, SALESPEOPLE,
@@ -143,11 +144,10 @@ function dayDiff(from, to) {
   return a && b ? Math.round((b - a) / 86400000) : 0;
 }
 
-/** Same substring rule as availabilityRules.truckOffDayMatches. */
-function truckOffOn(truck, dateKey) {
-  if (!truck.off_day) return false;
-  const weekday = parseDateKey(dateKey)?.toLocaleDateString('en-US', { weekday: 'long' }) ?? '';
-  return truck.off_day.includes(weekday) || truck.off_day.includes(weekday.slice(0, 3));
+/** Is the team's driver on their weekly off day? Then the crew stays home. */
+function driverOffOn(team, dateKey) {
+  const driver = EMPLOYEES.find(e => e.id === team.primary_driver_id);
+  return offDayMatches(driver?.off_day, dateKey);
 }
 
 /** Odoo's picking.scheduled_date, as ingest stores it in orders.preferred_timeslot. */
@@ -181,7 +181,7 @@ function buildMockRaw({ scenario = DEFAULT_SCENARIO, anchorDateKey } = {}) {
     // Rotated by day, so the busy lorries differ across the week.
     const usable = TRUCKS.filter(t => {
       const team = teamByTruck[t.id];
-      return team && team.available_flag !== false && !truckOffOn(t, dateKey);
+      return team && team.available_flag !== false && !driverOffOn(team, dateKey);
     });
     const offset = (dayIndex * 2) % usable.length;
     const filled = [...usable.slice(offset), ...usable.slice(0, offset)].slice(0, config.trucksPerDay);

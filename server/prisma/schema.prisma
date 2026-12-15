@@ -44,6 +44,8 @@ model employees {
   updated_at                            DateTime                    @updatedAt
   outlet_id                             String?                     @db.Uuid
   expo_push_token                       String?
+  /// Weekly off day(s), e.g. "Wednesday" or "Saturday, Sunday". Replaces trucks.off_day.
+  off_day                               String?                     @db.VarChar(255)
   teamAssignments                       employee_team_assignments[]
   role                                  roles?                      @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   outlets                               outlets?                    @relation(fields: [outlet_id], references: [id], onUpdate: NoAction, map: "fk_employees_outlet")
@@ -397,6 +399,7 @@ model trucks {
   height_cm                                Int?
   tone                                     Int?
   created_at                               DateTime      @default(now())
+  /// Deprecated: no longer read. The weekly off day is now per staff member (employees.off_day).
   off_day                                  String?       @db.VarChar(255)
   driver_id                                String?       @db.Uuid
   assistant_id                             String?       @db.Uuid

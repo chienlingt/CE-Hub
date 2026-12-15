@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { FOCUS_RING } from '../../../common/tokens';
-import { SESSIONS, formatDay, sessionLabel, weekday } from '../../../../utils/fleet/fleetRules';
+import { SESSIONS, formatDay, plural, sessionLabel, staffOutText, weekday } from '../../../../utils/fleet/fleetRules';
 
 // Full literal class strings so Tailwind keeps them.
 const CELL = {
@@ -57,7 +57,10 @@ export default function AvailabilityGrid({ grid, selected, onSelect, rangeLabel,
               </span>
               {day.sessions.map(cell => {
                 const isSelected = selected?.date === day.date && selected?.session === cell.session;
-                const label = `${formatDay(day.date)}, ${sessionLabel(cell.session)}: ${cell.trucksAvailable} of ${cell.trucksTotal} trucks and ${cell.teamsAvailable} of ${cell.teamsTotal} teams available`;
+                const out = cell.staffOut ?? [];
+                // Who is out (weekly off day, leave, MC), shown on hover.
+                const outText = staffOutText(out);
+                const label = `${formatDay(day.date)}, ${sessionLabel(cell.session)}: ${cell.trucksAvailable} of ${cell.trucksTotal} trucks and ${cell.teamsAvailable} of ${cell.teamsTotal} teams available${outText ? `. ${outText.replace(/\n/g, '. ')}` : ''}`;
                 const look = `flex min-h-[3.25rem] flex-col justify-center rounded-md border px-3 py-1.5 text-left transition-colors ${CELL[cell.level]}`;
                 const body = (
                   <>
@@ -66,11 +69,12 @@ export default function AvailabilityGrid({ grid, selected, onSelect, rangeLabel,
                     </span>
                     <span className="text-xs tabular-nums">
                       {cell.level === 'none' ? 'Closed in Odoo' : `${cell.teamsAvailable}/${cell.teamsTotal} teams`}
+                      {out.length > 0 && <span className="text-amber-800"> · {plural(out.length, 'staff')} out</span>}
                     </span>
                   </>
                 );
                 if (!onSelect) {
-                  return <div key={cell.session} role="group" aria-label={label} className={look}>{body}</div>;
+                  return <div key={cell.session} role="group" aria-label={label} title={outText || undefined} className={look}>{body}</div>;
                 }
                 return (
                   <button
@@ -79,6 +83,7 @@ export default function AvailabilityGrid({ grid, selected, onSelect, rangeLabel,
                     onClick={() => onSelect({ date: day.date, session: cell.session })}
                     aria-pressed={isSelected}
                     aria-label={`${label}. Add block-off`}
+                    title={outText || undefined}
                     className={`${look} ${isSelected ? 'ring-2 ring-blue-600 ring-offset-1' : ''} ${FOCUS_RING}`}
                   >
                     {body}
@@ -94,6 +99,7 @@ export default function AvailabilityGrid({ grid, selected, onSelect, rangeLabel,
         <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-gray-400 bg-white" />All available</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-amber-500 bg-amber-50" />Some blocked</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-red-500 bg-red-50" />No trucks left: Odoo stops offering this session</span>
+        <span className="text-gray-500">Hover a session to see who is off. A team is out when its driver is off.</span>
       </div>
     </section>
   );

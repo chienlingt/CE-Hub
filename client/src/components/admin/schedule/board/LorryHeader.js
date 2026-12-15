@@ -22,6 +22,12 @@ export default function LorryHeader({ row, dateKey }) {
   let teamTone = 'text-gray-600';
   if (row.teamState === 'none') { teamText = '⚠ No team'; teamTone = 'font-medium text-amber-700'; }
   if (row.teamState === 'unavailable') { teamText = '⚠ Team unavailable'; teamTone = 'font-medium text-amber-700'; }
+  // Who is out today, by role, e.g. "Driver off" or "Assistant off".
+  let outText = null;
+  if (row.teamState === 'unavailable' && row.teamReason) outText = row.teamReason;
+  else if (row.shortStaff?.length) {
+    outText = row.shortStaff.map(p => `${p.role && p.role !== 'Member' ? p.role : 'Crew'} ${p.label.toLowerCase()}`).join(', ');
+  }
 
   return (
     <>
@@ -29,7 +35,7 @@ export default function LorryHeader({ row, dateKey }) {
         type="button"
         onClick={() => openLorry(row.truck.id)}
         {...hover.triggerProps}
-        aria-label={`${row.truck.plate}, ${row.truck.tone ?? '?'} ton, ${teamText.replace('⚠ ', '')}. Open lorry details.`}
+        aria-label={`${row.truck.plate}, ${row.truck.tone ?? '?'} ton, ${teamText.replace('⚠ ', '')}${outText ? `, ${outText}` : ''}. Open lorry details.`}
         className={`block w-full rounded px-1 py-0.5 text-left hover:bg-gray-50 ${FOCUS_RING}`}
       >
         <span className="block font-mono text-xs font-semibold text-gray-900">{row.truck.plate}</span>
@@ -38,6 +44,9 @@ export default function LorryHeader({ row, dateKey }) {
           <span className="text-gray-400"> · </span>
           <span className={teamTone}>{teamText}</span>
         </span>
+        {outText && (
+          <span className="block truncate text-[11px] leading-tight text-amber-700" title={outText}>{outText}</span>
+        )}
       </button>
       <HoverCard open={hover.open} anchorRect={hover.anchorRect} cardProps={hover.cardProps} label={`${row.truck.plate} details`}>
         <LorryCard detail={detail} />

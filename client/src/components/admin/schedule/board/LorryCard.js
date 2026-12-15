@@ -6,7 +6,12 @@ import { cm3ToM3, kgToTonnes, truckVolumeCm3 } from '../../../../utils/schedule/
 function CrewLine({ role, person, pinned }) {
   return (
     <p className="flex items-baseline justify-between gap-2">
-      <span><span className="inline-block w-12 text-gray-500">{role}</span>{person.name}</span>
+      <span>
+        <span className="inline-block w-12 text-gray-500">{role}</span>{person.name}
+        {person.outLabel && (
+          <span className="ml-1.5 rounded bg-amber-100 px-1 py-px text-[10px] font-medium text-amber-800">{person.outLabel}</span>
+        )}
+      </span>
       {person.phone && (pinned ? (
         <a href={`tel:${person.phone}`} className="inline-flex items-center gap-0.5 tabular-nums text-blue-700 hover:underline">
           <Phone className="h-3 w-3" aria-hidden="true" />{person.phone}

@@ -3,6 +3,16 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const prisma = require('../prismaClient');
+const { normalizeOffDay } = require('../services/fleetAvailabilitySpec');
+
+/** Normalises body.off_day in place; returns an error message or null. */
+function applyOffDay(data) {
+  if (!('off_day' in data)) return null;
+  const { value, error } = normalizeOffDay(data.off_day);
+  if (error) return `off_day: ${error}`;
+  data.off_day = value;
+  return null;
+}
 
 // GET /api/employees - Get all employees
 router.get('/', async (req, res) => {
@@ -59,6 +69,8 @@ router.post('/', async (req, res) => {
 
     // Convert role field to role_id for foreign key
     const createData = { ...data };
+    const offDayError = applyOffDay(createData);
+    if (offDayError) return res.status(400).json({ error: offDayError });
     if (role) {
       createData.role_id = role;
     }
@@ -90,6 +102,8 @@ router.put('/:id', async (req, res) => {
 
     // Convert role field to role_id for foreign key
     const updateData = { ...data };
+    const offDayError = applyOffDay(updateData);
+    if (offDayError) return res.status(400).json({ error: offDayError });
     if (role !== undefined) {
       updateData.role_id = role || null;
     }

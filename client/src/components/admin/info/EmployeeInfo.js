@@ -15,9 +15,12 @@ import {
 } from "../../../services/informationService";
 import { StatusBadge, TeamBadge } from "../../common/Badge";
 import Modal from "../../common/Modal";
+import { WEEKDAYS, WEEK_ORDER, offDayIndexes, offDayValue } from "../../../utils/fleet/fleetRules";
 
-const TABLE_KEYS = ["name", "email", "contact_number", "roleName", "team", "active_flag"];
-const FORM_KEYS = ["name", "email", "contact_number", "role", "team", "active_flag", "password"];
+const TABLE_KEYS = ["name", "email", "contact_number", "roleName", "team", "off_day", "active_flag"];
+const FORM_KEYS = ["name", "email", "contact_number", "role", "team", "off_day", "active_flag", "password"];
+// Optional fields: no required marker in the form.
+const OPTIONAL_KEYS = ["team", "off_day"];
 
 const FIELD_LABELS = {
     name: "Full Name",
@@ -26,6 +29,7 @@ const FIELD_LABELS = {
     roleName: "Role",
     team: "Team",
     contact_number: "Contact Number",
+    off_day: "Weekly Off Day",
     active_flag: "Status",
     password: "Password",
     company_name: "Company Name",
@@ -38,6 +42,7 @@ const FIELD_GUIDANCE = {
     email: "A valid email address where the employee can be reached.",
     contact_number: "Malaysian phone number format (e.g., 0123456789).",
     role: "Select the employee's role.",
+    off_day: "Days this person does not work each week. A delivery team is off the road on its driver's off day; an assistant's off day leaves the team short-staffed.",
     password: "Password must be at least 6 characters. Leave blank on edit to keep it unchanged.",
     company_name: "The name of the installer's company.",
     product_category: "The product category the installer is specialized in.",
@@ -203,6 +208,7 @@ export default function EmployeeInfo() {
                     name: emp.name,
                     email: emp.email,
                     contact_number: emp.contact_number,
+                    off_day: emp.off_day ?? null,
                     active_flag: emp.active_flag,
                     role: roleId,
                     team: empTeamMap.get(empId)?.TeamType || null,
@@ -232,6 +238,7 @@ export default function EmployeeInfo() {
             role: rolesList[0]?.id || "",
             contact_number: "",
             team: "",
+            off_day: null,
             active_flag: true,
             password: "",
             company_name: "",
@@ -357,6 +364,7 @@ export default function EmployeeInfo() {
                 role_id: modalData.role,
                 email: modalData.email,
                 contact_number: modalData.contact_number,
+                off_day: modalData.off_day ?? null,
                 active_flag: modalData.active_flag
             };
 
@@ -490,6 +498,35 @@ export default function EmployeeInfo() {
                     <option value="true">Active</option>
                     <option value="false">Inactive</option>
                 </select>
+            );
+        }
+
+        if (k === "off_day") {
+            const picked = offDayIndexes(val);
+            const toggle = (i) => {
+                const next = picked.includes(i) ? picked.filter(x => x !== i) : [...picked, i];
+                setModalData(prev => ({ ...prev, off_day: offDayValue(next) }));
+            };
+            return (
+                <div role="group" aria-label="Weekly off day" className="flex flex-wrap gap-1.5">
+                    {WEEK_ORDER.map(i => {
+                        const on = picked.includes(i);
+                        return (
+                            <button
+                                key={i}
+                                type="button"
+                                aria-pressed={on}
+                                aria-label={WEEKDAYS[i]}
+                                onClick={() => toggle(i)}
+                                className={`rounded-md border px-2.5 py-1 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 ${on
+                                    ? "border-blue-600 bg-blue-600 text-white"
+                                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"}`}
+                            >
+                                {WEEKDAYS[i].slice(0, 3)}
+                            </button>
+                        );
+                    })}
+                </div>
             );
         }
 
@@ -741,6 +778,8 @@ export default function EmployeeInfo() {
                                                 </div>
                                             ) : k === "roleName" ? (
                                                 <span>{emp.roleName || emp.role || "—"}</span>
+                                            ) : k === "off_day" ? (
+                                                <span>{emp.off_day ? offDayValue(offDayIndexes(emp.off_day)) : "—"}</span>
                                             ) : (
                                                 <span>{emp[k] ?? "—"}</span>
                                             )}
@@ -798,7 +837,7 @@ export default function EmployeeInfo() {
                             <div key={k}>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     {FIELD_LABELS[k] || k}
-                                    {k !== "team" && <span className="text-red-500">*</span>}
+                                    {!OPTIONAL_KEYS.includes(k) && <span className="text-red-500">*</span>}
                                 </label>
                                 {renderInputField(k, modalData[k], handleModalChange, formErrors)}
                                 {formErrors[k] && <p className="text-xs text-red-500 mt-1">{formErrors[k]}</p>}

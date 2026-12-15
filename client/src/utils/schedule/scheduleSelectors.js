@@ -8,7 +8,7 @@ import { validateAssignment } from './validateAssignment';
 import { projectStopTimes } from './accessWindowRules';
 import { isSlotLocked, slotLifecycle, lockReason } from './lockRules';
 import { teamCapabilitySummary } from './skillRules';
-import { truckAvailableOn, teamAvailableOn } from './availabilityRules';
+import { truckAvailableOn, teamAvailableOn, teamShortStaffOn, staffOutLabel } from './availabilityRules';
 import { sessionForStart } from '../fleet/fleetRules';
 import { issueLabel, ISSUE, makeIssue } from './issueCodes';
 import { isLockedStatus, isTerminalStatus } from './orderStatus';
@@ -413,6 +413,11 @@ export function selectBoardMatrix(state, dateKey, cache = {}) {
     const teamAvail = teamAvailableOn(team, dateKey, cfg);
     const truckAvail = truckAvailableOn(truck, dateKey, cfg);
     const teamState = !team ? 'none' : (teamAvail.available ? 'ok' : 'unavailable');
+    // Crew out (weekly off day, leave, MC) while the team still runs.
+    const shortStaff = teamState === 'ok' ? teamShortStaffOn(team, dateKey, cfg) : [];
+    const shortText = shortStaff
+      .map(p => `${p.role && p.role !== 'Member' ? `${p.role} ` : ''}${p.name ?? 'crew member'}: ${p.label}`)
+      .join(', ');
     const truckLanes = lanes.filter(l => l.truck?.id === truck.id);
 
     const cells = columns.map(({ windowId, open }) => {
@@ -445,6 +450,8 @@ export function selectBoardMatrix(state, dateKey, cache = {}) {
         lane,
         state: cellState,
         reason,
+        // Hover text: why the cell is closed, or who is out while it is open.
+        hint: reason ?? (shortText ? `Short-staffed: ${shortText}` : null),
         droppable,
         windowFull: totalOf[windowId].full,
         windowName: windowLabel(windowId),
@@ -459,6 +466,7 @@ export function selectBoardMatrix(state, dateKey, cache = {}) {
       team,
       teamState,
       teamReason: teamState === 'unavailable' ? (teamAvail.reason ?? 'Team unavailable') : null,
+      shortStaff,
       truckAvailability: truckAvail,
       crewChanged: truckLanes.some(l => l.crewChanged),
       storedTeamNames: [...new Set(truckLanes.filter(l => l.crewChanged).map(l => l.storedTeam?.name))],
@@ -591,6 +599,9 @@ export function selectLorryDetail(state, truckId, dateKey, cache = {}) {
     ? [team.assistantDriverId, ...team.memberIds].filter((id, i, all) => id && id !== team.primaryDriverId && all.indexOf(id) === i)
     : [];
 
+  // Each crew member with why they are out today, if they are (outLabel).
+  const withOut = person => (person ? { ...person, outLabel: staffOutLabel(person, dateKey, cfg) } : null);
+
   return {
     truck,
     availability: truckAvailableOn(truck, dateKey, cfg),
@@ -598,8 +609,8 @@ export function selectLorryDetail(state, truckId, dateKey, cache = {}) {
     teamState: row?.teamState ?? 'none',
     teamReason: row?.teamReason ?? null,
     installerCapable: team ? teamCapabilitySummary(team, employees).hasInstaller : false,
-    driver,
-    helpers: helperIds.map(id => employees[id]).filter(Boolean),
+    driver: withOut(driver),
+    helpers: helperIds.map(id => employees[id]).filter(Boolean).map(withOut),
     crewChanged: row?.crewChanged ?? false,
     storedTeamNames: row?.storedTeamNames ?? [],
     load: (row?.cells ?? []).map((cell) => ({

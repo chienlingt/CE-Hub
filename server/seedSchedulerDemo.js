@@ -230,8 +230,9 @@ const FLEET = [
   { plate: 'WPG 2616', tone: 1 },
   { plate: 'WPH 2717', tone: 1 },
 ];
-// Both off-days are mid-week on purpose: the grid skips Sat/Sun entirely, so an
-// off_day of 'Sunday' would never render the "— off —" cell it exists to show.
+// off_day here is the weekly off day of the lorry's DRIVER (employees.off_day),
+// which takes the whole crew off the road. Both are mid-week on purpose: the
+// grid skips Sat/Sun entirely, so a 'Sunday' would never show on the Board.
 
 const TONE_DIMENSIONS = {
   // Standard Malaysian lorry boxes: 3-ton 14 x 7 x 7.2 ft, 1-ton 9 x 5 x 5 ft
@@ -634,7 +635,6 @@ async function main() {
     const row = await prisma.trucks.create({
       data: {
         plate_no: spec.plate, tone: spec.tone, ...TONE_DIMENSIONS[spec.tone],
-        off_day: spec.off_day ?? null,
         // Every lorry has its own default crew; slots may still rotate teams.
         driver_id: i < drivers.length ? drivers[i].id : null,
         assistant_id: i < assistants.length ? assistants[i].id : null,
@@ -643,7 +643,10 @@ async function main() {
     await prisma.truck_zones.create({
       data: { truck_id: row.id, zone_id: zones[zoneName].id, is_primary_zone: true },
     });
-    trucks.push({ ...row, zoneName });
+    if (spec.off_day && i < drivers.length) {
+      await prisma.employees.update({ where: { id: drivers[i].id }, data: { off_day: spec.off_day } });
+    }
+    trucks.push({ ...row, zoneName, driverOffDay: spec.off_day ?? null });
   }
   const threeTon = trucks.filter(t => t.tone === 3).length;
   console.log(`[seedSchedulerDemo] ${trucks.length} trucks created (${threeTon} x 3-ton, ${trucks.length - threeTon} x 1-ton), ${trucks.length} truck_zones`);
@@ -739,9 +742,9 @@ async function main() {
     const dayTotal = DAILY_ORDER_TOTALS[dayjs(dateKey).day()];
     const weekday = dayjs(dateKey).format('dddd');
 
-    // Rotate through the fleet across the week, skipping any lorry whose off_day
-    // falls on this weekday.
-    const eligible = trucks.filter(t => t.off_day !== weekday);
+    // Rotate through the fleet across the week, skipping any lorry whose
+    // driver's off day falls on this weekday.
+    const eligible = trucks.filter(t => t.driverOffDay !== weekday);
     const rosterSize = ROSTER_SIZES[dayjs(dateKey).day()];
     const isPeak = dayjs(dateKey).day() === PEAK_WEEKDAY;
 

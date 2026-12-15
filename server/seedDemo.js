@@ -140,6 +140,8 @@ async function main() {
       name: 'Hafiz bin Osman', display_name: 'Hafiz', email: 'hafiz.assist@demo.tbm.local',
       contact_number: '0111234568', password: pwd, role_id: roleDelivery.id,
       outlet_id: outletKL.id, active_flag: true,
+      // Weekly off day: Team A runs short-staffed on Wednesdays.
+      off_day: 'Wednesday',
     },
   });
   const driver2 = await prisma.employees.create({
@@ -330,19 +332,19 @@ async function main() {
     { plate: 'WKL 3201', tone: 3 }, { plate: 'WKL 3302', tone: 3 },
     { plate: 'WKM 3403', tone: 3 }, { plate: 'WKM 3504', tone: 3 },
     { plate: 'WKN 3605', tone: 3 }, { plate: 'WKN 3706', tone: 3 },
-    { plate: 'WKN 3807', tone: 3, off_day: 'Wednesday' },
+    { plate: 'WKN 3807', tone: 3 },
     { plate: 'WPA 1101', tone: 1 }, { plate: 'WPA 1202', tone: 1 },
     { plate: 'WPB 1303', tone: 1 }, { plate: 'WPB 1404', tone: 1 },
     { plate: 'WPC 1505', tone: 1 }, { plate: 'WPC 1606', tone: 1 },
     { plate: 'WPC 1707', tone: 1 }, { plate: 'WPD 1808', tone: 1 },
-    { plate: 'WPD 1909', tone: 1 }, { plate: 'WPD 2010', tone: 1, off_day: 'Thursday' },
+    { plate: 'WPD 1909', tone: 1 }, { plate: 'WPD 2010', tone: 1 },
     { plate: 'WPE 2111', tone: 1 }, { plate: 'WPE 2212', tone: 1 },
   ];
   const spareZones = [zoneKL, zonePJ, zoneKlang];
   const spareTrucks = [];
   for (const spec of SPARE_FLEET) {
     spareTrucks.push(await prisma.trucks.create({
-      data: { plate_no: spec.plate, tone: spec.tone, ...TONE_DIMENSIONS[spec.tone], off_day: spec.off_day ?? null },
+      data: { plate_no: spec.plate, tone: spec.tone, ...TONE_DIMENSIONS[spec.tone] },
     }));
   }
   await prisma.truck_zones.createMany({
