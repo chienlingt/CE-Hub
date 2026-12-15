@@ -3,7 +3,7 @@
 // The 18:00 run plans tomorrow on its own; this is for DOs that arrived after
 // it, or a day the admin wants replanned. No preview: the run commits straight
 // away after a confirmation, replanning unapproved DOs only (approved trips
-// stay). Under the button: the date's last run, from gateway.planStatus.
+// stay). The button's tooltip shows the date's last run, from gateway.planStatus.
 
 import React, { useState } from 'react';
 import { CalendarCog, Loader2 } from 'lucide-react';
@@ -14,9 +14,9 @@ import { parseDateKey, longDateLabel } from '../../../../utils/schedule/weekRang
 
 const TRIGGER_LABEL = { cron: 'daily run', catchup: 'catch-up run', manual: 'admin' };
 
-/** "Last run 18:00 · 20 placed · 4 deferred · daily run", or the no-run text. */
+/** "Last run 18:00 · 20 placed · 4 deferred · daily run", or null when there is none. */
 export function lastRunLine(lastRun) {
-  if (!lastRun) return 'No run yet for this date';
+  if (!lastRun) return null;
   const at = lastRun.finishedAt ? format(new Date(lastRun.finishedAt), 'd MMM HH:mm') : '—';
   return `Last run ${at} · ${lastRun.placed} placed · ${lastRun.deferred} deferred · ${TRIGGER_LABEL[lastRun.trigger] ?? lastRun.trigger}`;
 }
@@ -45,17 +45,14 @@ export default function PlanDateControl({ dateKey, today, lastRun, counts, canEd
 
   return (
     <>
-      <span className="inline-flex flex-col items-end">
-        <Button
-          variant="secondary" size="sm" icon={step === 'running' ? Loader2 : CalendarCog}
-          disabled={past || step === 'running'}
-          title={past ? 'Past dates cannot be planned' : undefined}
-          onClick={() => setStep('confirm')}
-        >
-          {step === 'running' ? 'Planning…' : `Plan ${short}`}
-        </Button>
-        <span className="mt-0.5 text-[10px] text-gray-500" data-testid="plan-last-run">{lastRunLine(lastRun)}</span>
-      </span>
+      <Button
+        variant="secondary" size="sm" icon={step === 'running' ? Loader2 : CalendarCog}
+        disabled={past || step === 'running'}
+        title={past ? 'Past dates cannot be planned' : (lastRunLine(lastRun) ?? undefined)}
+        onClick={() => setStep('confirm')}
+      >
+        {step === 'running' ? 'Planning…' : `Plan ${short}`}
+      </Button>
 
       <Modal show={Boolean(step)} onClose={close} maxWidth="max-w-md">
         {step === 'confirm' && (

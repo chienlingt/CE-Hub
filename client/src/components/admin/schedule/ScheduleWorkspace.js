@@ -84,9 +84,6 @@ function WorkspaceInner() {
   const [approveSlot, setApproveSlot] = useState(null);
 
   const ready = state.status === 'ready';
-  const asOfLabel = state.asOf
-    ? new Date(state.asOf).toLocaleTimeString('en-MY', { hour: '2-digit', minute: '2-digit' })
-    : '';
   const unscheduledCount = useMemo(() => (ready ? selectTrayBlocks(state).length : 0), [state, ready]);
   const planCounts = useMemo(
     () => (ready ? selectPlanCount(state, dateKey) : { movable: 0, notConfirmed: 0 }), [state, ready, dateKey]);
@@ -157,14 +154,7 @@ function WorkspaceInner() {
               onPlan={actions.planDate}
             />
           )}
-          <Button
-            variant="ghost" size="sm" icon={RefreshCw} onClick={actions.refresh}
-            aria-label={asOfLabel ? `Refresh, as of ${asOfLabel}` : 'Refresh'}
-            title={asOfLabel ? `Refresh (as of ${asOfLabel})` : 'Refresh'}
-          >
-            <span className="tabular-nums text-gray-500">{asOfLabel}</span>
-            {state.draft.committing && <span className="text-amber-600">· saving…</span>}
-          </Button>
+          {state.draft.committing && <span className="text-xs text-amber-600" role="status">Saving…</span>}
           <Button
             variant={unscheduledCount >= 1 ? 'alert' : 'secondary'} size="sm" icon={AlertTriangle}
             aria-pressed={panelOpen}
