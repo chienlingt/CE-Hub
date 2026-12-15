@@ -131,6 +131,21 @@ export function formatDate(dateTime) {
 }
 
 /**
+ * The delivery day and session Odoo's booking request asked for.
+ * @param {{ requested_appointment_date?: string, requested_appointment_session?: string }} order
+ * @returns {{ day: string, session: string }|null} null when the order has no request
+ */
+export function formatRequestedBooking(order) {
+  const value = order?.requested_appointment_date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  const day = new Date(`${value}T00:00:00+08:00`).toLocaleDateString('en-MY', {
+    timeZone: 'Asia/Kuala_Lumpur', weekday: 'short', day: 'numeric', month: 'short',
+  });
+  const session = order.requested_appointment_session || '';
+  return { day, session: session.charAt(0).toUpperCase() + session.slice(1) };
+}
+
+/**
  * Get total product count for an order
  * @param {Array} orderProducts - Array of order_products
  * @returns {number} Total product count
