@@ -33,7 +33,9 @@ function buildAdminDeliveryOverview(teams, slots, date) {
         address: [order.remarks_delivery_address || order.delivery_address, order.delivery_city, order.delivery_postcode].filter(Boolean).join(', '),
         area: order.delivery_city?.trim() || order.buildings?.zone?.zone_name || null,
         items: (order.order_products || []).reduce((sum, item) => sum + Math.max(0, Number(item.quantity ?? 1)), 0),
-        latitude: numberOrNull(order.buildings?.latitude), longitude: numberOrNull(order.buildings?.longitude),
+        // map_coords is the address lookup already stored for this order; Odoo orders have none on the building.
+        latitude: numberOrNull(order.map_coords?.lat ?? order.buildings?.latitude),
+        longitude: numberOrNull(order.map_coords?.lon ?? order.buildings?.longitude),
         eta: stop?.eta || order.scheduled_start_date_time || null,
         sequence: stop?.delivery_sequence || null,
       };

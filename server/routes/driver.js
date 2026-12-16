@@ -17,6 +17,7 @@ const { healStrandedOrdersOnDepartedSlots } = require('../services/deliveryLifec
 const { optimizeScheduledSlot, reorderScheduledSlot, DEFAULT_WAREHOUSE_ADDRESS } = require('../services/intelligentRouteOptimizationService');
 const { toAppDateKey } = require('../utils/dateKey');
 const { buildAdminDeliveryOverview } = require('../services/adminDeliveryOverview');
+const { getCachedOrderCoords } = require('../services/googleRoutingService');
 
 router.get('/admin/overview', async (req, res) => {
   try {
@@ -35,9 +36,13 @@ router.get('/admin/overview', async (req, res) => {
         delivery_team: { include: teamInclude },
         truck: { include: { employees_trucks_driver_idToemployees: names, employees_trucks_assistant_idToemployees: names } },
         lorry_trip: { include: { employees_lorry_trips_driver_idToemployees: names, employees_lorry_trips_assistant_idToemployees: names } },
-        orders: { include: { customers: { select: { full_name: true } }, buildings: { include: { zone: { select: { zone_name: true } } } }, order_products: { select: { quantity: true } } } },
+        orders: { include: { customers: { select: { full_name: true, address: true, city: true, postcode: true, state: true } }, buildings: { include: { zone: { select: { zone_name: true } } } }, order_products: { select: { quantity: true } } } },
       } }),
     ]);
+    // Cache only: opening the overview never calls Google.
+    await Promise.all(slots.flatMap(slot => slot.orders || []).map(async order => {
+      order.map_coords = await getCachedOrderCoords(order).catch(() => null);
+    }));
     res.json(buildAdminDeliveryOverview(teams, slots, date));
   } catch (err) {
     console.error('GET /api/driver/admin/overview error:', err);
