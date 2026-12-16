@@ -1,5 +1,6 @@
 // server/routes/orders.js
 const express = require('express');
+const { serviceMinutes } = require('../services/serviceTime');
 const { summarizeDelivery } = require('../services/deliverySummary');
 const router = express.Router();
 const { requireReviewAdmin } = require('../middleware/odooApprovalAuth');
@@ -177,52 +178,6 @@ async function clearTimeslotIfEmpty(timeslotId) {
   if (remaining === 0) {
     await releaseSlotAssignment(prisma, timeslotId);
   }
-}
-
-function calculateOrderServiceMinutes(order) {
-  let totalDeliveryMinutes = 0;
-  let totalInstallationMinutes = 0;
-  let hasAnyInstallationNeeded = false;
-
-  for (const op of order.order_products || []) {
-    const product = op.products || {};
-    const quantity = Number(op.quantity || 0);
-    const serviceType = String(op.service_type || '').toLowerCase();
-
-    const customMin = op.custom_installation_time_min ?? null;
-    const customMax = op.custom_installation_time_max ?? null;
-    const productMin = product.estimated_installation_time_min ?? null;
-    const productMax = product.estimated_installation_time_max ?? null;
-    const minMinutes = customMin ?? productMin ?? null;
-    const maxMinutes = customMax ?? productMax ?? null;
-    const hasInstallationEstimate = minMinutes !== null || maxMinutes !== null;
-    const requiresInstallerTeam = !!product.installer_team_required_flag;
-    const includeInstallation = serviceType
-      ? serviceType === 'delivery_installation'
-      : (hasInstallationEstimate || requiresInstallerTeam);
-
-    if (includeInstallation) {
-      hasAnyInstallationNeeded = true;
-      if (op.dismantle_required) {
-        const dismantleMinutes = (op.custom_dismantle_time ?? product.dismantle_time) || 0;
-        totalInstallationMinutes += Number(dismantleMinutes || 0) * Math.max(quantity, 1);
-      }
-
-      let installationMinutes = 0;
-      if (minMinutes !== null && maxMinutes !== null) {
-        installationMinutes = (Number(minMinutes) + Number(maxMinutes)) / 2;
-      } else if (minMinutes !== null) {
-        installationMinutes = Number(minMinutes);
-      } else if (maxMinutes !== null) {
-        installationMinutes = Number(maxMinutes);
-      }
-
-      totalInstallationMinutes += installationMinutes * Math.max(quantity, 1);
-    }
-  }
-
-  totalDeliveryMinutes = order.order_products?.length ? (hasAnyInstallationNeeded ? 0 : 10) : 0;
-  return totalDeliveryMinutes + totalInstallationMinutes;
 }
 
 function calculateOrderVolumeCm3(order) {
@@ -1142,7 +1097,7 @@ router.patch('/:id', requireReviewAdmin, async (req, res) => {
       }
 
     } else {
-      const orderServiceMinutes = calculateOrderServiceMinutes(existingOrder);
+      const orderServiceMinutes = Math.ceil((await serviceMinutes(existingOrder)).totalMinutes);
       let fromAddress = null;
       if (lastOrder) {
         fromAddress = lastOrder.customers?.address || lastOrder.buildings?.address || lastOrder.buildings?.building_name || null;

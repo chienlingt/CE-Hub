@@ -3,6 +3,7 @@
 
 const prisma = require('../prismaClient');
 const { validCoords } = require('./routeGeocodeCache');
+const { serviceMinutesForOrders } = require('./serviceTime');
 const { SETTINGS_SPEC } = require('./schedulerSettingsSpec');
 const {
   geocodeAddress,
@@ -53,16 +54,8 @@ function serviceSeconds(order) {
   if (order.scheduled_start_date_time && order.scheduled_end_date_time) {
     return Math.max(5 * 60, Math.round((new Date(order.scheduled_end_date_time) - new Date(order.scheduled_start_date_time)) / 1000));
   }
-  let minutes = 15;
-  for (const line of order.order_products || []) {
-    const qty = Math.max(Number(line.quantity || 1), 1);
-    const product = line.products || {};
-    if (String(line.service_type || '').toLowerCase() === 'delivery_installation') {
-      minutes += Number(line.custom_installation_time_max || product.estimated_installation_time_max || 30) * qty;
-    }
-    if (product.dismantle_required_flag) minutes += Number(product.dismantle_time || 0) * qty;
-  }
-  return minutes * 60;
+  // Same rule as booking and planning (serviceTime.js), attached in calculateSlot.
+  return (order.service_minutes ?? SETTINGS_SPEC.base_delivery_minutes.default) * 60;
 }
 
 function accessBounds(order, slot) {
@@ -344,12 +337,16 @@ async function calculateSlot(slot, options = {}, requestedIds = null) {
   try { origin = (onRoad && originCoords) || originFromStop || warehouseCoords || await geocodeAddress(warehouseAddress); }
   catch { return review('WAREHOUSE_COORDINATES_UNAVAILABLE', []); }
   if (!validCoords(origin)) return review('INVALID_ORIGIN_COORDINATES', []);
+  const service = await serviceMinutesForOrders(orders).catch(error => {
+    console.warn('[Route] Service times unavailable, using the base time:', error.message);
+    return new Map();
+  });
   const resolved = [], unresolved = [];
   for (const order of orders) {
     try {
       const coords = await resolveOrderCoords(order);
       if (!validCoords(coords)) throw new Error('Invalid coordinates');
-      resolved.push({ ...order, coords });
+      resolved.push({ ...order, coords, service_minutes: service.get(order.id)?.totalMinutes });
     }
     catch { unresolved.push({ order_id: order.id, reason: 'UNRESOLVED_ADDRESS' }); }
   }
