@@ -185,6 +185,8 @@ export function normalizeOrderItem(raw) {
   return {
     id: str(first(raw?.id, raw?.order_product_id)),
     productId: str(first(raw?.product_id, raw?.ProductID, raw?.productId)),
+    // Odoo lines can arrive without a linked product; keep the line's own name.
+    name: str(first(raw?.products?.product_name, raw?.odoo_product_name, raw?.product_name, raw?.name)),
     quantity: num(first(raw?.quantity, raw?.Quantity)) ?? 1,
     serviceType: str(first(raw?.service_type, raw?.ServiceType, raw?.serviceType)),
     dismantleRequired: bool(first(raw?.dismantle_required, raw?.dismantleRequired), false),

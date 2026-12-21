@@ -539,7 +539,7 @@ export function selectOrderDetail(state, orderId, cache = {}) {
     expected: expectedInfo(order, slot?.dateKey ?? null),
     items: order.items.map(item => ({
       quantity: item.quantity ?? 1,
-      name: state.entities.products.byId[item.productId]?.name ?? item.productId,
+      name: state.entities.products.byId[item.productId]?.name ?? item.name ?? item.productId ?? 'Item',
     })),
     issues,
     rejectReason: order.assignmentStatus === 'rejected' ? order.rejectReason : null,
