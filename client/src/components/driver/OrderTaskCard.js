@@ -14,7 +14,8 @@ import IconActionButton from './IconActionButton';
  *   onFail: (job: object) => void,
  * }}
  */
-export default function OrderTaskCard({ job, onUpdate, onReport, onViewEvidence, onFail, summary = false, onNavigate, children, hideActions = false }) {
+export default function OrderTaskCard({ job, onUpdate, onReport, onViewEvidence, onFail, summary = false, partial = false, onNavigate, children, hideActions = false }) {
+  const isPartial    = partial || (job.status === 'Delivered' && !!job.delivery_summary?.is_partial);
   const badge        = statusBadge(job.status);
   const terminal     = isTerminal(job.status);
   const showEvidence = isCompletedEvidenceMode(job.status);
@@ -76,8 +77,8 @@ export default function OrderTaskCard({ job, onUpdate, onReport, onViewEvidence,
           </ul>}
         </div>
         <div className="flex flex-col items-end gap-1 shrink-0">
-          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${badge.color}`}>
-            {job.status === 'Failed' ? 'Failed' : badge.label}
+          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${isPartial ? 'bg-amber-100 text-amber-800' : badge.color}`}>
+            {job.status === 'Failed' ? 'Failed' : isPartial ? 'Delivered (partial)' : badge.label}
           </span>
           {showLoadingBadge && (
             loadingReady ? (

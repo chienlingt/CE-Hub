@@ -16,7 +16,7 @@ import useDeliveryStop from '../../hooks/useDeliveryStop';
 import { enrichJobsWithAppointmentWindow } from '../../utils/driverOrderFilters';
 
 const api = path => `${API_BASE_URL.replace(/\/$/, '')}/api/${path}`;
-const itemColors = { pending: 'bg-gray-100 text-gray-600', loaded: 'bg-green-100 text-green-700' };
+const itemColors = { pending: 'bg-gray-100 text-gray-600', loaded: 'bg-green-100 text-green-700', delivered: 'bg-green-100 text-green-700' };
 
 export default function DriverDeliveryDetail({ detailOrderId, initialOrder, initialStop, onClose }) {
   const { orderId: routeOrderId } = useParams();
@@ -64,6 +64,8 @@ export default function DriverDeliveryDetail({ detailOrderId, initialOrder, init
   }, [jobs, orderId, admin, scanOrder]);
   const [action, setAction] = useState(null);
   const [data, setData] = useState(null);
+  // A delivered order with at least one unit left on the van is a partial delivery.
+  const isPartialDelivery = job?.status === 'Delivered' && !!data?.items?.some(item => item.delivery_outcome === 'undelivered');
   const [itemError, setItemError] = useState(null);
   const [routeStop, setStop] = useState(initialStop || location.state?.stop || null);
   const stop = useDeliveryStop(job, routeStop);
@@ -109,7 +111,7 @@ export default function DriverDeliveryDetail({ detailOrderId, initialOrder, init
       <h1 className="sr-only">Delivery details</h1>
     </div>
     {loading || (readLoading && !job) ? <p className="p-6 text-sm text-gray-500">Loading delivery…</p> : error || readError ? <p role="alert" className="p-4 text-red-600">{error || readError}</p> : !job ? <p className="p-6 text-gray-500">Delivery not available for this driver.</p> : <div className="space-y-4 px-4">
-      <OrderTaskCard summary job={job} onNavigate={() => navigateToDelivery(job, stop)} onUpdate={() => setAction('update')} onViewEvidence={() => setAction('evidence')} onReport={() => setAction('report')} onFail={() => setAction('fail')}>
+      <OrderTaskCard summary partial={isPartialDelivery} job={job} onNavigate={() => navigateToDelivery(job, stop)} onUpdate={() => setAction('update')} onViewEvidence={() => setAction('evidence')} onReport={() => setAction('report')} onFail={() => setAction('fail')}>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-4">
           <div><dt className="text-gray-400">ETA</dt><dd className="mt-1 font-medium text-blue-700">{deliveryTime(stop?.eta || job.time)}</dd></div>
           <div><dt className="text-gray-400">Access</dt><dd className="mt-1 text-gray-700">{stop?.access_window_start || '—'}–{stop?.access_window_end || '—'}</dd></div>
@@ -127,7 +129,7 @@ export default function DriverDeliveryDetail({ detailOrderId, initialOrder, init
         {!data ? <p className="text-sm text-gray-400">Loading items…</p> : !data.items.length ? <p className="text-sm text-gray-400">No items</p> : <div className="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-200 bg-white">
           {data.items.map(item => {
             // Older records may say 'unloaded'; there is no unloading step any more, so they read as loaded.
-            const status = item.handling_status === 'unloaded' ? 'loaded' : (item.handling_status || 'pending');
+            const status = job.status === 'Delivered' ? 'delivered' : item.handling_status === 'unloaded' ? 'loaded' : (item.handling_status || 'pending');
             const serial = item.loaded_serial || item.assigned_serial;
             const name = item.products?.product_name || item.odoo_product_name || `Item ${item.id}`;
             return <article key={item.id} className="p-4">
