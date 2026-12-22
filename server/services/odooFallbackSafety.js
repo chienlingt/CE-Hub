@@ -2,9 +2,18 @@ const DAY = 86400000;
 const { APPOINTMENT_SESSIONS } = require('./odooAppointmentSessions');
 function error(code, message, statusCode = 409) { return Object.assign(new Error(message), { code, statusCode, status: statusCode }); }
 const malaysiaDate = (now = new Date()) => new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+// Time of day (Malaysia time) the daily fallback runs. Default 17:00 (5 PM). To test at another time set
+// ODOO_FALLBACK_TIME=HH:MM (e.g. 11:40); ODOO_FALLBACK_HOUR=12 still works for a whole hour.
+function fallbackTime(env = process.env) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(env.ODOO_FALLBACK_TIME ?? '').trim());
+  if (match && Number(match[1]) <= 23 && Number(match[2]) <= 59) return { hour: Number(match[1]), minute: Number(match[2]) };
+  const hour = Number(env.ODOO_FALLBACK_HOUR ?? 17);
+  return { hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 17, minute: 0 };
+}
+const fallbackClock = ({ hour, minute }) => `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
 function latestSchedule(now = new Date()) {
   let day = malaysiaDate(now);
-  let scheduled = new Date(`${day}T17:00:00+08:00`);
+  let scheduled = new Date(`${day}T${fallbackClock(fallbackTime())}+08:00`);
   if (scheduled > now) { scheduled = new Date(scheduled.getTime() - DAY); day = malaysiaDate(scheduled); }
   return { scheduled, date: malaysiaDate(new Date(scheduled.getTime() + DAY)) };
 }
@@ -40,4 +49,4 @@ function appointmentMetadata(detail, targetDate, policy, now = new Date()) {
     preferred_timeslot: start,
     appointment_requirements: { source: 'odoo_fallback', preferred_date: date, preferred_session: session, source_appointment_reference: reference.trim() } };
 }
-module.exports = { DAY, error, malaysiaDate, latestSchedule, deadline, assertDeadline, appointmentMetadata };
+module.exports = { fallbackTime, fallbackClock, DAY, error, malaysiaDate, latestSchedule, deadline, assertDeadline, appointmentMetadata };

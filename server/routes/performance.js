@@ -19,7 +19,7 @@ const handle = fn => async (req, res) => {
 };
 const range = req => ({ from: req.query.from, to: req.query.to });
 
-router.get('/me', requireEmployee, handle(req => service.getEmployeePerformance(req.employee.id, range(req))));
+router.get('/me', requireEmployee, handle(req => service.getEmployeePerformance(req.employee.id, range(req), undefined, { includeIncentive: false })));
 
 // Everything below is admin-only.
 router.use(requireReviewAdmin);

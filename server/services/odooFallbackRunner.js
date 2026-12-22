@@ -1,6 +1,6 @@
 const prisma = require('../prismaClient');
 const { validateDate, tomorrowMalaysia } = require('./odooFallbackPolicy');
-const { error, latestSchedule, assertDeadline, DAY } = require('./odooFallbackSafety');
+const { error, latestSchedule, assertDeadline, DAY, fallbackTime, fallbackClock } = require('./odooFallbackSafety');
 const { flushRunAlerts } = require('./odooFallbackAlerts');
 const DELAYS = [5, 15, 30], LEASE = 5 * 60000;
 let working = false;
@@ -127,7 +127,7 @@ async function createRun(date, scheduled, missed = false, expiredWindow = false)
 }
 async function syncOrdersFromOdoo(targetDate = null) {
   const date = validateDate(targetDate || tomorrowMalaysia());
-  const scheduled = new Date(new Date(date + 'T17:00:00+08:00').getTime() - DAY);
+  const scheduled = new Date(new Date(`${date}T${fallbackClock(fallbackTime())}+08:00`).getTime() - DAY);
   const row = await createRun(date, scheduled);
   return executeRun(row);
 }
