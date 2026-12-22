@@ -206,11 +206,13 @@ app.listen(port, async () => {
   if (process.env.ODOO_URL) {
     const cron = require('node-cron');
     const { syncOrdersFromOdoo } = require('./services/odooSyncService');
-    cron.schedule('0 17 * * *', () => {
-      console.log('[OdooSync] Running daily 5PM sync check...');
+    const { fallbackTime, fallbackClock } = require('./services/odooFallbackSafety');
+    const at = fallbackTime();
+    cron.schedule(`${at.minute} ${at.hour} * * *`, () => {
+      console.log('[OdooSync] Running daily fallback sync check...');
       syncOrdersFromOdoo().catch(() => console.error('[OdooSync] Failed to persist/start fallback run.'));
     }, { timezone: 'Asia/Kuala_Lumpur' });
-    console.log('[OdooSync] Polling cron registered — daily at 5PM MYT.');
+    console.log(`[OdooSync] Polling cron registered — daily at ${fallbackClock(at).slice(0, 5)} MYT${at.hour === 17 && at.minute === 0 ? ' (5 PM)' : ' (test time from ODOO_FALLBACK_TIME/HOUR)'}.`);
   }
 
   {
