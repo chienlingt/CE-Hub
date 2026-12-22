@@ -18,6 +18,7 @@ function refusal(verdict, cell) {
  * One lorry x one slot. Its state is written, not drawn: "Lorry full", "Slot
  * full", or the grey reason. Full, off, crewless, past and departed cells are
  * not droppable at all — @dnd-kit would otherwise still offer them as targets.
+ * A departed run (out for delivery or completed) is greyed like an off lorry.
  */
 export default function BoardCell({ cell, verdict, label, highlighted = false }) {
   const { dragActive, openSlot } = useBoard();
@@ -91,6 +92,9 @@ export default function BoardCell({ cell, verdict, label, highlighted = false })
           <span />
           {cell.state === 'full' && (
             <span className="text-[11px] font-medium text-red-700">{cell.reason ?? 'Lorry full'}</span>
+          )}
+          {cell.state === 'locked' && (
+            <span className="text-[11px] font-medium text-gray-500">{cell.reason ?? 'Departed'}</span>
           )}
           {slotInfo}
         </div>
