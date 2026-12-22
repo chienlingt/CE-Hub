@@ -13,6 +13,9 @@ const {
 } = require('../services/integrationOutboxService');
 const { verifySecret } = require('../middleware/odooWebhookAuth');
 const { MAX_DAYS, parseDays, getAvailability } = require('../services/availabilityService');
+const assignableSpec = require('../services/assignableSlotsSpec');
+const { getAssignable } = require('../services/assignableSlotsService');
+const { requireReviewAdmin } = require('../middleware/odooApprovalAuth');
 
 // ── GET /api/time-slots/availability  (INT-01) ─────────────────────────────
 // Dates and sessions Odoo may show the salesperson. Requires x-odoo-secret.
@@ -30,6 +33,28 @@ router.get('/availability', verifySecret, async (req, res) => {
   } catch (err) {
     console.error('GET /api/time-slots/availability error', err);
     res.status(500).json({ error: 'Failed to load availability' });
+  }
+});
+
+// ── GET /api/time-slots/assignable  (Manage Orders › Assign to Timeslot) ───
+// Dates from today, each with the three standard sessions: spots left, whether
+// it can take an order, the automatic choice and every truck with its load and
+// block-offs. Admin session required (it carries counts and fleet details).
+// Must be declared BEFORE /:id routes to avoid being matched as an id.
+//
+// Query params:
+//   ?days=N      dates listed, today included (default 14, max 60)
+//   ?order_id=ID the order being assigned, so it is not counted against itself
+router.get('/assignable', requireReviewAdmin, async (req, res) => {
+  const days = assignableSpec.parseDays(req.query.days);
+  if (days === null) {
+    return res.status(400).json({ error: `days must be a whole number from 1 to ${assignableSpec.MAX_DAYS}` });
+  }
+  try {
+    res.json(await getAssignable({ days, orderId: req.query.order_id || null }));
+  } catch (err) {
+    console.error('GET /api/time-slots/assignable error', err);
+    res.status(500).json({ error: 'Failed to load timeslots' });
   }
 });
 
