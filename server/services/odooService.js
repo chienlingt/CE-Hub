@@ -261,6 +261,7 @@ function deliveryResultNoteLines(payload) {
   const photos = payload.proof_photo_paths || [];
   return [
     `CE Hub delivery result: ${payload.is_partial ? 'partial delivery' : 'full delivery'}. Reference: ${resultReference(payload)}`,
+    `is_partial: ${payload.is_partial ? 'true' : 'false'}`,
     `Completion time: ${payload.delivered_time || '-'}`,
     `Driver: ${crew || '-'}; vehicle: ${payload.vehicle_plate || '-'}`,
     payload.attempt_ref && `Delivery attempt: ${payload.attempt_no} (${payload.attempt_ref}); trip ${payload.trip_ref || '-'}`,
