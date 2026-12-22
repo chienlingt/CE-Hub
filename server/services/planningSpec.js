@@ -270,6 +270,47 @@ function packSession({ session, orders = [], groups = [], crews = [], fixed = {}
   };
 }
 
+/**
+ * Second chance for DOs B.2 took off a trip: each one goes alone on a team
+ * still free in that session, never next to another DO, because the estimate
+ * already proved too optimistic once. Biggest jobs pick first.
+ * @param {object} args
+ * @param {string} args.session
+ * @param {Array}  args.orders     dropped DOs (packSession order shape)
+ * @param {Array}  args.freeCrews  crews with no trip and no approved DOs in this session
+ * @param {{lat, lon}} [args.warehouse]
+ * @param {{graceMinutes?, bufferMinutes?}} [args.settings]
+ * @returns {{ trips: Array, unplaced: string[] }}  trips in packSession's shape
+ */
+function placeOnFreeCrews({ session, orders = [], freeCrews = [], warehouse = null, settings = {} }) {
+  const ctx = {
+    window: sessionWindow(session),
+    graceMinutes: Number(settings.graceMinutes) || 0,
+    bufferMinutes: Number(settings.bufferMinutes) || 0,
+    warehouse,
+  };
+  const free = [...freeCrews];
+  const trips = [];
+  const unplaced = [];
+  for (const o of [...orders].sort((a, b) => b.service_minutes - a.service_minutes)) {
+    const crew = [...free].sort(crewPreference(o.requires_installer))
+      .find(c => tripFits(newTrip(c), [o], ctx).ok);
+    if (!crew) { unplaced.push(o.id); continue; }
+    free.splice(free.indexOf(crew), 1);
+    const fit = tripFits(newTrip(crew), [o], ctx);
+    trips.push({
+      crew_id: crew.id,
+      truck_id: crew.truck?.id ?? null,
+      order_ids: [o.id],
+      fixed_order_ids: [],
+      estimated_minutes: Math.round(fit.minutes),
+      estimated_travel_minutes: Math.round(fit.travel),
+      volume_cm3: fit.volume,
+    });
+  }
+  return { trips, unplaced };
+}
+
 // ------------------------------------------------------------------ B.2 negotiation
 
 /**
@@ -317,6 +358,7 @@ module.exports = {
   precheck,
   tripFits,
   packSession,
+  placeOnFreeCrews,
   dropForRoute,
   groupByStraightLine,
 };

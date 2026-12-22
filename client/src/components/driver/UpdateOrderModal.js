@@ -380,7 +380,7 @@ export default function UpdateOrderModal({ order, employeeId, onClose, onSuccess
       </div>
 
       {confirmOpen && (
-        <div className="absolute inset-0 bg-black/40 flex items-end justify-center pb-4 px-4 z-10">
+        <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center pb-4 sm:pb-0 px-4 z-10">
           <div className="bg-white rounded-2xl p-6 w-full max-w-sm shadow-xl space-y-4">
             <p className="font-semibold text-gray-800 text-center">Confirm update?</p>
             <p className="text-sm text-gray-500 text-center">

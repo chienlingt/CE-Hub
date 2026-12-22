@@ -18,7 +18,10 @@
 //   5. Commit trips as 'assigned' (admin approves later); unassign movable DOs
 //      that no longer fit; remove trips left empty on that date
 //   6. B.2 sequences each trip; if it cannot, B.1 drops the latest DO it blamed
-//      and asks again (at most MAX_ROUTE_ATTEMPTS), then records the reason
+//      and asks again (at most MAX_ROUTE_ATTEMPTS)
+//   6b. Each dropped DO is tried once more, alone on a team still free in its
+//      session (committed and sequenced the same way); if that fails too, the
+//      reason is recorded
 //   7. Suggest another date/session for every leftover (slot recommender rules)
 //   8. Record the run and its deferrals
 
@@ -240,15 +243,19 @@ async function commitTrips(db, { date, sessionPlans, movableIds, fixedSlotByCrew
       });
     }
 
-    // Trips on this date left with no DOs (a re-run moved them) and not started
-    // are removed, so the Board does not show empty lorries.
-    const empty = await tx.time_slots.findMany({
-      where: { date, truck_id: { not: null }, delivery_team_id: { not: null }, departed_at: null, orders: { none: {} }, lorry_trip: null },
-      select: { id: true },
-    });
-    if (empty.length) await tx.time_slots.deleteMany({ where: { id: { in: empty.map(e => e.id) } } });
+    await removeEmptyTrips(tx, date);
     return committed;
   }, { timeout: 30000 });
+}
+
+// Trips on this date left with no DOs (a re-run moved them, or B.2 dropped
+// them all) and not started are removed, so the Board does not show empty lorries.
+async function removeEmptyTrips(db, date) {
+  const empty = await db.time_slots.findMany({
+    where: { date, truck_id: { not: null }, delivery_team_id: { not: null }, departed_at: null, orders: { none: {} }, lorry_trip: null },
+    select: { id: true },
+  });
+  if (empty.length) await db.time_slots.deleteMany({ where: { id: { in: empty.map(e => e.id) } } });
 }
 
 // ------------------------------------------------------------------ 6. B.2 negotiation
@@ -277,6 +284,8 @@ async function sequenceTrip(db, trip, routeOptions) {
     movable.splice(movable.indexOf(drop), 1);
     dropped.push({
       order_id: drop,
+      // Another team cannot reach an address the route planner cannot find.
+      retry: issue?.reason !== 'UNRESOLVED_ADDRESS',
       code: plan.REASON.ROUTE_INFEASIBLE,
       detail: issue?.minutes_late
         ? `Route would finish ${issue.minutes_late} min late`
@@ -400,23 +409,63 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
       const fixedSlotByCrewSession = new Map(fixedDescribed
         .filter(d => d.raw.time_slots?.delivery_team_id)
         .map(d => [`${d.raw.time_slots.delivery_team_id}|${d.session}`, d.raw.time_slots.id]));
+      const serviceById = new Map(described.map(d => [d.id, d.service_minutes]));
       trips = await commitTrips(db, {
-        date, sessionPlans, fixedSlotByCrewSession,
+        date, sessionPlans, fixedSlotByCrewSession, serviceById,
         // Unconfirmed DOs are never placed, so commit takes them off any trip.
         movableIds: [...movableIds, ...notConfirmed.map(n => n.order.id)],
-        serviceById: new Map(described.map(d => [d.id, d.service_minutes])),
       });
 
       // Step 6. B.2 sequences each trip; bounded negotiation on failure.
       const routeOptions = { warehouseAddress: settings.warehouse_address, warehouseCoords: warehouse };
-      for (const trip of trips) {
-        const r = await sequenceTrip(db, trip, routeOptions);
-        routing_results.push(r);
-        for (const d of r.dropped) {
-          leftovers.push({ ...d, session: trip.session });
-          trip.order_ids = trip.order_ids.filter(id => id !== d.order_id);
+      const sequence = async (list) => {
+        const dropped = [];
+        for (const trip of list) {
+          const r = await sequenceTrip(db, trip, routeOptions);
+          routing_results.push(r);
+          for (const d of r.dropped) {
+            dropped.push({ ...d, session: trip.session });
+            trip.order_ids = trip.order_ids.filter(id => id !== d.order_id);
+          }
         }
+        return dropped;
+      };
+      const routeDropped = await sequence(trips);
+
+      // Step 6b. A dropped DO gets one more try, alone on a team still free in
+      // its session. Only when that fails too is it a leftover.
+      const retryPlans = [];
+      for (const { session, crews } of sessionPlans) {
+        const ids = new Set(routeDropped.filter(d => d.session === session && d.retry).map(d => d.order_id));
+        if (!ids.size) continue;
+        const busy = new Set([
+          ...trips.filter(t => t.session === session && t.order_ids.length).map(t => t.crew_id),
+          ...fixedDescribed.filter(d => d.session === session).map(d => d.raw.time_slots?.delivery_team_id).filter(Boolean),
+        ]);
+        const result = plan.placeOnFreeCrews({
+          session, warehouse,
+          orders: movableDescribed.filter(d => ids.has(d.id)),
+          freeCrews: crews.filter(c => !busy.has(c.id)),
+          settings: { graceMinutes: settings.grace_minutes, bufferMinutes: settings.buffer_minutes },
+        });
+        if (result.trips.length) retryPlans.push({ session, result });
       }
+      const retried = retryPlans.length
+        ? await commitTrips(db, {
+          date, sessionPlans: retryPlans, fixedSlotByCrewSession: new Map(), serviceById,
+          movableIds: retryPlans.flatMap(p => p.result.trips.flatMap(t => t.order_ids)),
+        })
+        : [];
+      const retriedIds = new Set(retried.flatMap(t => t.order_ids));
+      const retryDropped = await sequence(retried);
+      trips = [...trips, ...retried].filter(t => t.order_ids.length || (t.fixed_order_ids ?? []).length);
+      leftovers.push(
+        ...routeDropped.filter(d => !retriedIds.has(d.order_id)),
+        ...retryDropped,
+      );
+      for (const l of leftovers) delete l.retry;
+      // A trip B.2 emptied completely is not left on the Board.
+      await removeEmptyTrips(db, date);
     }
 
     // Step 7. Suggest an alternative for each leftover.

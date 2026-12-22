@@ -9,6 +9,7 @@
     "seed:driver": "node seedDriverTestData.js",
     "seed:demo": "node seedDemo.js",
     "seed:scheduler": "node seedSchedulerDemo.js",
+    "seed:uat": "node seedUat.js",
     "backfill:incentives": "node backfillIncentivePoints.js",
     "test:integration": "node --test --test-concurrency=1 tests/integration/*.itest.js"
   },

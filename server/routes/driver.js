@@ -13,6 +13,7 @@ const {
   createInAppNotification,
 } = require('../services/notificationService');
 const { computeOrderLoadingStats, buildSlotSummaries } = require('../services/orderLoadingStats');
+const { summarizeDelivery } = require('../services/deliverySummary');
 const { healStrandedOrdersOnDepartedSlots } = require('../services/deliveryLifecycleService');
 const { optimizeScheduledSlot, reorderScheduledSlot, DEFAULT_WAREHOUSE_ADDRESS } = require('../services/intelligentRouteOptimizationService');
 const { toAppDateKey } = require('../utils/dateKey');
@@ -172,6 +173,7 @@ router.get('/jobs', async (req, res) => {
         loading_total:            o.total,
         loaded_count:             o.loaded_count,
         all_loaded:               o.all_loaded,
+        delivery_summary:         summarizeDelivery(o),
       };
     });
 
