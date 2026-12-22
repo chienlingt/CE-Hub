@@ -9,6 +9,9 @@ const { expandUnits } = require('../services/orderProductUnits');
 const { extractBuildingName, normalizeBuildingName } = require('../utils/addressParser');
 const { updateTimeslotResources } = require('../services/slotResources');
 const { releaseSlotAssignment } = require('../services/slotRelease');
+const { isSlotOpenForOrders, closedSlotMessage, SLOT_CLOSED } = require('../services/slotOpenness');
+const { validatePick } = require('../services/assignableSlotsSpec');
+const { AssignPickError, resolvePick, undoPick } = require('../services/assignableSlotsService');
 const dayjs = require('dayjs');
 const { getCoordinatesFromAddress, calculateRoute } = require('../services/routingService');
 
@@ -939,12 +942,24 @@ router.patch('/:id/status', async (req, res) => {
 });
 
 // PATCH /:id - Reassign order to different timeslot (admin only)
+// Body: { time_slot_id } (a slot row, or null to unassign), or a session pick
+// { date, session, truck_id } from Manage Orders › Assign to Timeslot, where
+// truck_id null means "assign automatically" (assignableSlotsService.resolvePick).
 router.patch('/:id', requireReviewAdmin, async (req, res) => {
+  let pickUndo = null;
   try {
-    const { time_slot_id, force_truck_tone, scheduled_start_date_time, scheduled_end_date_time } = req.body;
+    let { time_slot_id } = req.body;
+    const { force_truck_tone, scheduled_start_date_time, scheduled_end_date_time } = req.body;
+    const isSessionPick = time_slot_id === undefined && req.body.session !== undefined;
 
-    if (time_slot_id === undefined) {
+    if (time_slot_id === undefined && !isSessionPick) {
       return res.status(400).json({ error: 'time_slot_id is required' });
+    }
+    let pick = null;
+    if (isSessionPick) {
+      const checked = validatePick(req.body);
+      if (checked.error) return res.status(400).json({ error: checked.error });
+      pick = checked.value;
     }
 
     // Fetch current order
@@ -966,6 +981,17 @@ router.patch('/:id', requireReviewAdmin, async (req, res) => {
     // Check if order status allows reassignment
     if (existingOrder.order_status === 'Delivered') {
       return res.status(400).json({ error: 'Cannot reassign delivered orders' });
+    }
+
+    if (pick) {
+      try {
+        const resolved = await resolvePick({ ...pick, orderId: existingOrder.id });
+        time_slot_id = resolved.slotId;
+        pickUndo = resolved.undo;
+      } catch (err) {
+        if (err instanceof AssignPickError) return res.status(err.status).json({ error: err.message, code: err.code });
+        throw err;
+      }
     }
 
     if (!time_slot_id) {
@@ -1024,6 +1050,10 @@ router.patch('/:id', requireReviewAdmin, async (req, res) => {
 
     if (!newTimeslot) {
       return res.status(404).json({ error: 'Timeslot not found' });
+    }
+
+    if (time_slot_id !== previousTimeSlotId && !isSlotOpenForOrders(newTimeslot)) {
+      return res.status(409).json({ error: closedSlotMessage(newTimeslot), code: SLOT_CLOSED });
     }
 
     const slotDate = newTimeslot.date;
@@ -1216,6 +1246,9 @@ router.patch('/:id', requireReviewAdmin, async (req, res) => {
       return res.status(404).json({ error: 'Order not found' });
     }
     res.status(500).json({ error: 'Failed to reassign order', details: err.message });
+  } finally {
+    // A slot made or claimed for this pick goes back if the order did not land on it.
+    if (pickUndo) await undoPick(pickUndo);
   }
 });
 

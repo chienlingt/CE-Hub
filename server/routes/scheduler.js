@@ -12,6 +12,7 @@ const { validateRequest: validateRecommendRequest } = require('../services/slotR
 const { recommendSlots } = require('../services/slotRecommendService');
 const { suggestAddresses, geocodeCandidates } = require('../services/addressLookupService');
 const { runPlanning, runForecast, listRuns, planStatus, PlanningError } = require('../services/planningService');
+const { isSlotOpenForOrders, closedSlotMessage, SLOT_CLOSED } = require('../services/slotOpenness');
 
 
 /**
@@ -294,6 +295,11 @@ router.put('/orders/:id/reschedule', requireReviewAdmin, async (req, res) => {
         success: false,
         error: 'Timeslot not found'
       });
+    }
+
+    const current = await prisma.orders.findUnique({ where: { id }, select: { time_slot_id: true } });
+    if (current?.time_slot_id !== time_slot_id && !isSlotOpenForOrders(timeslot)) {
+      return res.status(409).json({ success: false, error: closedSlotMessage(timeslot), code: SLOT_CLOSED });
     }
 
     // Update order

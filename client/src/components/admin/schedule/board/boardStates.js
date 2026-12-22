@@ -37,7 +37,8 @@ export const CELL_STATES = {
   open:   { label: 'Open',            className: 'bg-white' },
   // Written in the cell, not coloured: the drop is simply refused.
   full:   { label: 'Lorry full',      className: 'bg-white' },
-  locked: { label: 'Out for delivery', className: 'bg-white' },
+  // The run already left (out for delivery, or back): greyed and refuses drops.
+  locked: { label: 'Departed',        className: 'bg-gray-100' },
   noteam: { label: 'No team',         className: 'bg-gray-100' },
   off:    { label: 'Off',             className: 'bg-gray-100' },
   past:   { label: 'Past',            className: 'bg-gray-50' },

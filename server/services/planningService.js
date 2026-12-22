@@ -28,6 +28,7 @@
 const prisma = require('../prismaClient');
 const plan = require('./planningSpec');
 const recommend = require('./slotRecommendSpec');
+const { isSlotOpenForOrders, OPEN_SLOT_WHERE, DEPARTED_SLOT_WHERE, departedCrewSessions } = require('./slotOpenness');
 const { crewsForSession } = require('./crewSpec');
 const { loadCrews } = require('./crewService');
 const { loadRows } = require('./fleetAvailabilityService');
@@ -70,7 +71,7 @@ const ORDER_INCLUDE = {
       products: { select: { product_name: true, package_length_cm: true, package_width_cm: true, package_height_cm: true } },
     },
   },
-  time_slots: { select: { id: true, date: true, time_window_start: true, delivery_team_id: true, truck_id: true, departed_at: true } },
+  time_slots: { select: { id: true, date: true, time_window_start: true, delivery_team_id: true, truck_id: true, departed_at: true, slot_status: true } },
 };
 
 // ------------------------------------------------------------------ 1. load
@@ -199,8 +200,8 @@ async function commitTrips(db, { date, sessionPlans, movableIds, fixedSlotByCrew
         let slotId = fixedSlotByCrewSession.get(`${trip.crew_id}|${session}`) ?? null;
         if (!slotId) {
           const existing = await tx.time_slots.findFirst({
-            where: { date, time_window_start: start, truck_id: trip.truck_id, delivery_team_id: trip.crew_id,
-              OR: [{ slot_status: null }, { slot_status: { notIn: ['completed', 'cancelled'] } }] },
+            // Only a run that has not left yet: a DO added after depart could never go out.
+            where: { date, time_window_start: start, truck_id: trip.truck_id, delivery_team_id: trip.crew_id, ...OPEN_SLOT_WHERE },
             select: { id: true },
           });
           slotId = existing?.id ?? (await tx.time_slots.create({
@@ -368,12 +369,19 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
   try {
     // Step 1. Load.
     const settings = await getSchedulerSettings();
-    const [{ movable, fixed, notConfirmed }, allCrews, blockoffs, warehouse] = await Promise.all([
+    const [{ movable, fixed, notConfirmed }, allCrews, blockoffs, warehouse, departedSlots] = await Promise.all([
       loadDateOrders(db, date),
       loadCrews(db),
       loadRows(db, { from: date, to: date }),
       warehouseCoords(settings),
+      db.time_slots.findMany({
+        where: { date, delivery_team_id: { not: null }, ...DEPARTED_SLOT_WHERE },
+        select: { delivery_team_id: true, time_window_start: true },
+      }),
     ]);
+    // A lorry whose run for a session already left (on the road or back) takes no
+    // new DOs in that session, so packing hands them to another lorry instead.
+    const departed = departedCrewSessions(departedSlots, sessionForWindow);
 
     // Step 2. Describe every DO (movable and fixed: fixed ones use up trip time).
     const described = await describeOrders(db, [...movable, ...fixed], settings, { estimateOnly: forecast });
@@ -384,7 +392,8 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     // Step 3. Pack each session.
     const sessionPlans = [];
     for (const session of plan.SESSIONS) {
-      const crews = crewsForSession(allCrews, date, session, blockoffs);
+      const crews = crewsForSession(allCrews, date, session, blockoffs)
+        .filter(c => !departed.has(`${c.id}|${session}`));
       const result = await planSession({
         session, date, settings, warehouse, crews,
         orders: movableDescribed.filter(d => d.session === session),
@@ -407,7 +416,8 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     if (!dryRun) {
       // Step 5. Commit.
       const fixedSlotByCrewSession = new Map(fixedDescribed
-        .filter(d => d.raw.time_slots?.delivery_team_id)
+        // A crew's fixed run that already left cannot take more DOs; commit finds or makes an open one.
+        .filter(d => d.raw.time_slots?.delivery_team_id && isSlotOpenForOrders(d.raw.time_slots))
         .map(d => [`${d.raw.time_slots.delivery_team_id}|${d.session}`, d.raw.time_slots.id]));
       const serviceById = new Map(described.map(d => [d.id, d.service_minutes]));
       trips = await commitTrips(db, {
