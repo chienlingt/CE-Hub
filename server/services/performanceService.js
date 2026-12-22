@@ -174,7 +174,8 @@ async function getRanking(filters = {}, db = prisma) {
 }
 
 /** Completed orders and points for one employee, with per-item points. */
-async function getEmployeePerformance(employeeId, filters = {}, db = prisma) {
+// `includeIncentive: false` (the employee's own page) leaves out the RM rate and amount: staff see points only.
+async function getEmployeePerformance(employeeId, filters = {}, db = prisma, { includeIncentive = true } = {}) {
   if (!isUuid(employeeId)) throw httpError(400, 'INVALID_EMPLOYEE', 'Invalid employee id.');
   const range = parseRange(filters);
   const employee = await db.employees.findUnique({ where: { id: employeeId }, select: { id: true, name: true, display_name: true, email: true, role: { select: { name: true } } } });
@@ -204,7 +205,8 @@ async function getEmployeePerformance(employeeId, filters = {}, db = prisma) {
   const summary = { completed_orders: orders.length, estimated_orders: estimated.length, item_points: sum('item_points'), manual_points: sum('manual_points'), total_points: sum('total_points') };
   return {
     employee: { id: employee.id, name: employeeName(employee), job_role: employee.role?.name || null },
-    rm_per_point: rmPerPoint, summary: { ...summary, incentive_rm: round2(summary.total_points * rmPerPoint) }, orders,
+    ...(includeIncentive && { rm_per_point: rmPerPoint }),
+    summary: { ...summary, ...(includeIncentive && { incentive_rm: round2(summary.total_points * rmPerPoint) }) }, orders,
   };
 }
 

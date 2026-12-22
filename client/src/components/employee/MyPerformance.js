@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import OrderPointsList, { formatPoints } from '../performance/OrderPointsList';
 import { getMyPerformance } from '../../services/performanceApi';
 
-// FR-10-004: an employee sees their own completed orders, points and incentive.
+// FR-10-004: an employee sees their own completed orders and points. The RM incentive is admin-only.
 // The server identifies the employee from the login session, never from the URL.
 
 const pad = n => String(n).padStart(2, '0');
@@ -30,7 +30,6 @@ export default function MyPerformance() {
   const cards = summary ? [
     ['Orders completed', summary.completed_orders, null],
     ['Total points', formatPoints(summary.total_points), `Items ${formatPoints(summary.item_points)} · Extra ${formatPoints(summary.manual_points)}`],
-    ['Incentive', `RM ${summary.incentive_rm.toFixed(2)}`, `RM ${Number(data.rm_per_point).toFixed(2)} per point`],
   ] : [];
 
   return (
@@ -51,7 +50,7 @@ export default function MyPerformance() {
 
       {data && (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             {cards.map(([name, value, note]) => (
               <div key={name} className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
                 <div className="text-xs font-medium text-gray-500">{name}</div>
