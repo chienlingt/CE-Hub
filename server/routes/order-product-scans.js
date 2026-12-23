@@ -8,7 +8,7 @@ const { isOdooManaged, preparationProblem } = require('../services/odooPreparati
 // Serial edits and scans share one transaction/lock, including single-unit lines.
 // This prevents two simultaneous scans from claiming the same serial.
 router.use(async (req, res, next) => {
-  const match = /^\/(\d+)(?::(\d+))?\/(assigned-serial|handling-status|picking-status|cancel-scan|scan)\/?$/.exec(req.path);
+  const match = /^\/(\d+)(?::(\d+))?\/(assigned-serial|handling-status|picking-status|mark-loaded|cancel-scan|scan)\/?$/.exec(req.path);
   if (!match || !['PATCH', 'DELETE'].includes(req.method)) return next();
   const [, lineId, unitNumber, action] = match;
   if ((action === 'scan') !== (req.method === 'DELETE')) return next();
@@ -21,7 +21,11 @@ router.use(async (req, res, next) => {
       const order = await tx.orders.findUnique({ where: { id: item.order_id }, include: { order_products: true } });
       const managed = isOdooManaged(order, item);
       if (action === 'assigned-serial' && managed) fail(409, 'Odoo controls this serial assignment. Correct it in Odoo and synchronize the DOO.', 'ODOO_SERIAL_READ_ONLY');
-      if (['handling-status', 'picking-status'].includes(action) && req.body?.stage === 'loading' && managed) {
+      // The screen hides cancelled orders, but an out-of-date page can still send a load.
+      if (['mark-loaded', 'handling-status', 'picking-status'].includes(action) && order.order_status === 'Cancelled') {
+        fail(409, 'This order is cancelled. Do not load it.', 'ORDER_CANCELLED');
+      }
+      if ((action === 'mark-loaded' || (['handling-status', 'picking-status'].includes(action) && req.body?.stage === 'loading')) && managed) {
         const problem = preparationProblem(order);
         if (problem) fail(409, problem, 'ODOO_NOT_READY');
       }
@@ -57,12 +61,21 @@ router.use(async (req, res, next) => {
         if (action === 'cancel-scan' && unit.handling_status !== 'loaded') fail(400, 'This scan cannot be cancelled at its current stage.');
         // Cancelling a load and resetting an item both put it back to pending.
         Object.assign(unit, { handling_status: 'pending', loaded_serial: null, loaded_at: null, loaded_by: null, unloaded_serial: null, unloaded_at: null, unloaded_by: null });
+      } else if (action === 'mark-loaded') {
+        // An item with no serial number cannot be scanned, so it is marked loaded by hand.
+        // One that Odoo (or an admin) gave a serial must be scanned instead.
+        if (unit.handling_status !== 'pending') fail(409, 'This item is already loaded.', 'ALREADY_LOADED');
+        if (unit.assigned_serial) fail(409, 'This item has a serial number, so it must be scanned.', 'SERIAL_REQUIRED');
+        if (item.serial_tracking !== 'none' && managed) fail(409, 'Awaiting the serial number from Odoo. This item must be scanned.', 'ODOO_SERIAL_MISSING');
+        Object.assign(unit, { handling_status: 'loaded', loaded_serial: null, loaded_at: new Date().toISOString(), loaded_by: employee_id || null });
+        milestone = 'Loaded';
       } else {
         // Loading is the only scan stage. Arrival is marked by the driver (POST /orders/:id/arrive).
         if (stage !== 'loading') fail(400, 'stage must be loading', 'STAGE_NOT_SUPPORTED');
         if (unit.handling_status !== 'pending') fail(409, `Serial "${serial}" is duplicated.`, 'SERIAL_DUPLICATE');
         const expected = unit.assigned_serial;
-        if (managed && item.serial_tracking !== 'none' && !expected) fail(409, 'This unit has no Odoo-assigned serial.', 'ODOO_SERIAL_MISSING');
+        if (managed && item.serial_tracking === 'none') fail(409, 'This item has no serial number. Use Mark loaded.', 'NO_SERIAL_USE_BUTTON');
+        if (managed && !expected) fail(409, 'This unit has no Odoo-assigned serial.', 'ODOO_SERIAL_MISSING');
         if (expected && expected.trim().toLowerCase() !== serial.toLowerCase()) fail(400, `Serial mismatch. Expected: ${expected}`, 'SERIAL_MISMATCH');
         // Matching ignores case and spaces, so save the assigned spelling ("ST-1001"), not what was typed ("st-1001").
         // A unit with no assigned serial keeps what was scanned.

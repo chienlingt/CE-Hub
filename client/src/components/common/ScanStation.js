@@ -189,6 +189,24 @@ async function submitScan({ itemId, stage, employeeId, serialNumber }) {
   return data.orderProduct;
 }
 
+// An item with no serial number cannot be scanned: it is marked loaded by hand.
+async function submitMarkLoaded({ itemId, employeeId }) {
+  const res  = await fetch(`${API_BASE}/api/order-products/${itemId}/mark-loaded`, {
+    method:  'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ employee_id: employeeId || null }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw { ...data, httpStatus: res.status };
+  return data.orderProduct;
+}
+
+// A pending unit with no serial from Odoo (or an admin) gets the Mark loaded button instead of a scan.
+export const canMarkLoaded = row =>
+  row.handling_status === 'pending' && !row.assigned_serial?.trim()
+  && (row.serial_tracking === 'none' || !row.is_odoo_managed)
+  && !['Failed', 'Delivered', 'Cancelled'].includes(row._order?.order_status);
+
 // ─── Sortable column header ────────────────────────────────────────────────────
 
 function SortTh({ children, field, sort, onSort, className = '' }) {
@@ -301,7 +319,7 @@ export function ItemTable({ rows, allRows = rows, tab, employeeId, isAdmin, onUp
     const match = rows.find(r => {
       if (!isActionableForTab(r)) return false;
       const expectedSerial = r.assigned_serial;
-      return !expectedSerial?.trim();
+      return !expectedSerial?.trim() && r.serial_tracking !== 'none';
     });
     if (!match) { onGlobalScanError?.({ ok: false, msg: `Serial "${serial}" not found in list.` }); return; }
     handleSubmit(match.id, match._orderId, serial);
@@ -320,6 +338,18 @@ export function ItemTable({ rows, allRows = rows, tab, employeeId, isAdmin, onUp
       setRowFb(p => ({ ...p, [itemId]: fb }));
     } finally {
       setBusy(p => ({ ...p, [itemId]: false }));
+    }
+  };
+
+  const handleMarkLoaded = async (item, orderId) => {
+    setBusy(p => ({ ...p, [item.id]: true }));
+    setRowFb(p => ({ ...p, [item.id]: null }));
+    try {
+      onUpdated(orderId, await submitMarkLoaded({ itemId: item.id, employeeId }));
+    } catch (err) {
+      setRowFb(p => ({ ...p, [item.id]: { ok: false, msg: err.error || 'Could not mark this item loaded.', code: err.code } }));
+    } finally {
+      setBusy(p => ({ ...p, [item.id]: false }));
     }
   };
 
@@ -387,7 +417,7 @@ export function ItemTable({ rows, allRows = rows, tab, employeeId, isAdmin, onUp
   const renderAdminSerialControl = (row, mobile = false) => {
     if (tab !== 'loading' || !isAdmin) return null;
     const currentSerial = row.loaded_serial || row.assigned_serial || '';
-    if (row.is_odoo_managed || row.odoo_line_id != null) return <div className="flex items-center justify-end gap-2" title="Serial assignments are managed in Odoo"><span className="break-all font-mono text-xs text-gray-600">{currentSerial || 'Awaiting Odoo serial'}</span><span className="text-[10px] text-gray-400">Odoo</span></div>;
+    if (row.is_odoo_managed || row.odoo_line_id != null) return <div className="flex items-center justify-end gap-2" title="Serial assignments are managed in Odoo"><span className="break-all font-mono text-xs text-gray-600">{currentSerial || (row.serial_tracking === 'none' ? 'No serial number' : 'Awaiting Odoo serial')}</span><span className="text-[10px] text-gray-400">Odoo</span></div>;
     if (editingSerial !== row.id) {
       return (
         <div className={`${mobile ? 'md:hidden mt-2' : ''} flex items-center gap-1.5`}>
@@ -511,7 +541,9 @@ export function ItemTable({ rows, allRows = rows, tab, employeeId, isAdmin, onUp
         <p className={`text-sm font-medium lg:py-2 ${muted ? 'text-gray-500' : 'text-gray-800'}`}>{name} <span className="font-normal text-gray-400">×{units.reduce((sum, unit) => sum + Number(unit.quantity || 1), 0)}</span></p>
         <div className="mt-1 min-w-0 divide-y divide-gray-100 lg:mt-0 lg:border-l lg:border-gray-100 lg:pl-5">{units.map(item => <div key={item.id} className="py-2">
           <div className={`flex min-w-0 items-center justify-between gap-2 lg:grid ${isAdmin ? 'lg:grid-cols-[minmax(0,1fr)_6rem_2rem]' : 'lg:grid-cols-[minmax(0,1fr)_6rem]'}`}>
-            <div className="min-w-0 flex-1 lg:text-right lg:[&>div]:justify-end">{isAdmin ? renderAdminSerialControl(item) : <p className="break-all font-mono text-xs text-gray-500">{item.loaded_serial || item.assigned_serial || 'No serial assigned'}</p>}</div>
+            <div className="min-w-0 flex-1 lg:text-right lg:[&>div]:justify-end">{canMarkLoaded(item) && tab === 'loading'
+              ? <button type="button" onClick={() => handleMarkLoaded(item, id)} disabled={busy[item.id]} className="min-h-10 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40 lg:min-h-8">{busy[item.id] ? 'Saving...' : 'Mark loaded'}</button>
+              : isAdmin ? renderAdminSerialControl(item) : <p className="break-all font-mono text-xs text-gray-500">{item.loaded_serial || item.assigned_serial || (item.serial_tracking === 'none' ? 'No serial number' : 'No serial assigned')}</p>}</div>
             <div className="shrink-0 lg:justify-self-end"><StatusPill item={item} /></div>
             {isAdmin && item.handling_status === 'loaded' && <details className="relative shrink-0"><summary aria-label="Item actions" className="grid h-10 w-10 cursor-pointer list-none place-items-center rounded-lg text-gray-500 hover:bg-gray-100 lg:h-8 lg:w-8 [&::-webkit-details-marker]:hidden">⋯</summary><div className="absolute right-0 top-full z-20 mt-1 rounded-lg border border-gray-200 bg-white p-1 shadow-lg"><button type="button" onClick={() => handleCancelScan(item, id)} disabled={cancelling === item.id} className="min-h-10 whitespace-nowrap rounded px-3 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40">Cancel scan</button></div></details>}
             {isAdmin && item.handling_status !== 'loaded' && <span aria-hidden="true" className="h-10 w-10 shrink-0 lg:h-8 lg:w-8" />}

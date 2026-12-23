@@ -130,11 +130,23 @@ async function writeOdooDeliveryStatus(odooOrderRef, localStatus, { reopenFailed
 // The delivered_full / delivered_partial fields (info pack 10.2), written in the same
 // write as x_delivery_status=delivered so whatever Odoo runs on delivered (DOO Done,
 // backorder, RMA move) reads the final result lines, not the Arrived snapshot.
+// Optional checkbox on stock.picking that GCA creates for partial deliveries. Written (true or
+// false) only when its name is set in ODOO_DELIVERED_PARTIAL_FIELD; there is no guessed default.
+function partialDeliveryField(payload) {
+  const field = process.env.ODOO_DELIVERED_PARTIAL_FIELD;
+  if (!field) return {};
+  if (!/^x_[A-Za-z0-9_]+$/.test(field) || ['x_delivery_status', 'x_delivered_time', 'x_order_lines_json'].includes(field)) {
+    throw new Error('Invalid ODOO_DELIVERED_PARTIAL_FIELD.');
+  }
+  return { [field]: Boolean(payload?.is_partial) };
+}
+
 function deliveredResultFields(payload) {
-  if (process.env.ODOO_SEND_EXTENDED_FIELDS !== 'true') return {};
+  const partial = partialDeliveryField(payload);
+  if (process.env.ODOO_SEND_EXTENDED_FIELDS !== 'true') return partial;
   const lines = Array.isArray(payload?.order_lines) ? payload.order_lines : [];
   if (lines.length) assertOutboundLineIdentity({ order_line_model: payload.order_line_model, order_lines: lines });
-  return { x_delivered_time: payload?.delivered_time || false, ...(lines.length && { x_order_lines_json: JSON.stringify(lines) }) };
+  return { ...partial, x_delivered_time: payload?.delivered_time || false, ...(lines.length && { x_order_lines_json: JSON.stringify(lines) }) };
 }
 
 // Optional GCA-confirmed failure fields on stock.picking. Each one is written only

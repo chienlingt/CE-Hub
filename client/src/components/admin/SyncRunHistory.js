@@ -82,20 +82,23 @@ export default function SyncRunHistory({ token, refreshVersion = 0 }) {
     {!rows.length && !error && <p className="px-4 py-5 text-sm text-gray-500">{loading ? 'Loading runs…' : 'No recorded runs yet. History starts after this update.'}</p>}
     <div className="divide-y divide-gray-100">{rows.map(row => {
       const report = row.report || {}, counts = report.counts || {}, expanded = open === row.id;
+      // Blocked by CE Hub's own settings: Odoo was never asked, so its data is not at fault.
+      const blocked = report.discovery_error?.code === 'FALLBACK_POLICY_NOT_CONFIGURED';
       return <div key={row.id}>
         <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : row.id)} className="flex w-full items-start gap-2 px-4 py-3 text-left hover:bg-gray-50">
           {expanded ? <ChevronDown size={16} className="mt-0.5 shrink-0" /> : <ChevronRight size={16} className="mt-0.5 shrink-0" />}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold text-gray-900">{row.source === 'fallback_5pm' ? '5 PM fallback' : 'Odoo webhook'}</span><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${color(row.status)}`}>{LABELS[row.status] || row.status}</span></div>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500"><span>{time(row.created_at)}</span>{row.target_date && <span>For delivery on {row.target_date}</span>}<span>{summary(counts)}</span></div>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500"><span>{time(row.created_at)}</span>{row.target_date && <span>For delivery on {row.target_date}</span>}<span>{blocked ? 'No orders checked' : summary(counts)}</span></div>
             {row.next_retry_at && <p className="mt-1 text-xs text-amber-700">Next try {time(row.next_retry_at)} · try {row.attempts - (report.cycle_start_attempt || 0)} of 4 done</p>}
           </div>
         </button>
         {expanded && <div className="space-y-3 bg-gray-50 px-4 pb-4 pt-1 sm:pl-10">
-          {WHAT_NOW[row.status] && <p className="text-sm text-gray-700">{WHAT_NOW[row.status]}</p>}
-          {report.error && <p role="status" className="rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-700">The 5 PM fallback could not finish. Orders already saved are kept.</p>}
+          {blocked ? <p className="text-sm text-gray-700">The fallback did not run because it is not switched on in CE Hub's settings. No orders were checked, and nothing needs correcting in Odoo.</p>
+            : WHAT_NOW[row.status] && <p className="text-sm text-gray-700">{WHAT_NOW[row.status]}</p>}
+          {report.error && !blocked && <p role="status" className="rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-700">The 5 PM fallback could not finish. Orders already saved are kept.</p>}
           {row.source === 'fallback_5pm' && !report.preview_only && !row.run_key?.startsWith('sync_preview:') && ['needs_correction', 'retry_exhausted'].includes(row.status) && <div className="space-y-2 rounded-lg border bg-white p-3">
-            <p className="text-xs text-gray-600">Once the details are corrected in Odoo, press the button to try again. The delivery date stays the same.</p>
+            <p className="text-xs text-gray-600">{blocked ? 'Ask your system administrator to complete the fallback settings and restart the server, then press the button to try again.' : 'Once the details are corrected in Odoo, press the button to try again.'} The delivery date stays the same.</p>
             {retryId !== row.id ? <button type="button" onClick={() => { setRetryId(row.id); setRetryNote(''); }} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Retry failed</button> : <div className="flex flex-wrap gap-2">
               <input aria-label="Correction and retry reason" maxLength={2000} value={retryNote} onChange={event => setRetryNote(event.target.value)} placeholder="What was corrected?" className="min-w-[180px] flex-1 rounded-lg border px-3 py-2 text-xs" />
               <button type="button" disabled={retrying || retryNote.trim().length < 3} onClick={() => retryFailed(row.id)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{retrying ? 'Queuing…' : 'Confirm retry'}</button>
@@ -104,7 +107,7 @@ export default function SyncRunHistory({ token, refreshVersion = 0 }) {
           </div>}
           {report.manual_retries?.length > 0 && <div className="space-y-1 text-xs text-gray-600">{report.manual_retries.map((item, index) => <p key={index}>Admin retry: {item.employee_name || item.employee_id} · {time(item.at)} · {item.reason}</p>)}</div>}
           <div className="overflow-x-auto rounded-lg border bg-white"><table className="w-full text-left text-xs"><thead className="bg-gray-100 text-gray-500"><tr><th className="p-2">Order</th><th className="p-2">Result</th><th className="p-2">Why</th></tr></thead><tbody className="divide-y">{(report.outcomes || []).map((item, i) => <tr key={`${item.picking_id || item.do_ref}-${i}`}><td className="whitespace-nowrap p-2 font-mono">{item.do_ref || `Picking ${item.picking_id || '—'}`}</td><td className="p-2">{RESULTS[item.outcome] || item.outcome?.replaceAll('_', ' ')}</td><td className="min-w-[180px] p-2 text-gray-600">{explain(item, row.status)}</td></tr>)}</tbody></table></div>
-          {report.history?.length > 0 && <div className="space-y-1 text-xs text-gray-500">{report.history.map(h => <p key={h.attempt}>Try {h.attempt} · {time(h.at)} · {LABELS[h.status] || h.status}{h.result ? ` · ${summary(h.result)}` : ''}</p>)}</div>}
+          {report.history?.length > 0 && <div className="space-y-1 text-xs text-gray-500">{report.history.map(h => <p key={h.attempt}>Try {h.attempt} · {time(h.at)} · {LABELS[h.status] || h.status}{h.result && !blocked ? ` · ${summary(h.result)}` : ''}</p>)}</div>}
           {row.source === 'fallback_5pm' && <p className="text-xs text-gray-500">After a temporary problem, CE Hub tries again after 5, 15 and 30 minutes.</p>}
           <details className="text-xs text-gray-500"><summary className="cursor-pointer">Technical details</summary>
             <p className="mt-1">{report.endpoint || report.mechanism} · {counts.candidates || 0} checked · {row.attempts} attempt(s) · updated {time(row.updated_at)}</p>
