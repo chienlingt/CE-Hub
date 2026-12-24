@@ -146,7 +146,13 @@ function deliveredResultFields(payload) {
   if (process.env.ODOO_SEND_EXTENDED_FIELDS !== 'true') return partial;
   const lines = Array.isArray(payload?.order_lines) ? payload.order_lines : [];
   if (lines.length) assertOutboundLineIdentity({ order_line_model: payload.order_line_model, order_lines: lines });
+<<<<<<< Updated upstream
   return { ...partial, x_delivered_time: payload?.delivered_time || false, ...(lines.length && { x_order_lines_json: JSON.stringify(lines) }) };
+=======
+  const isPartial = !!payload?.is_partial;
+  const resultLines = lines.map(line => ({ is_partial: isPartial, ...line }));
+  return { x_delivered_time: payload?.delivered_time || false, ...(lines.length && { x_order_lines_json: JSON.stringify(resultLines) }) };
+>>>>>>> Stashed changes
 }
 
 // Optional GCA-confirmed failure fields on stock.picking. Each one is written only

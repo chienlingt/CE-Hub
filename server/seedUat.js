@@ -59,6 +59,10 @@ const at = (date, hhmm) => new Date(`${date}T${hhmm}:00+08:00`);
 const D = { yesterday: day(-1), today, d1: day(1), d2: day(2), d3: day(3), d4: day(4), d5: day(5) };
 
 const SESSIONS = { morning: ['10:00', '13:00'], afternoon: ['14:00', '17:00'], evening: ['17:00', '19:00'] };
+// Each scheduled order's window is its service time from the session start,
+// as the planning run writes it, not the whole session: the route optimiser
+// reads scheduled_end - scheduled_start as the time spent at the stop.
+const SERVICE_MINUTES = 15;
 
 const WAREHOUSE = {
   address: 'Lot 33, Jalan Delima 1/3, Subang Hi-Tech Industrial Park, 40000 Shah Alam, Selangor',
@@ -215,7 +219,7 @@ async function createOrder(opts) {
     time_slot_id: slot ? slot.id : null,
     truck_loading_sequence: opts.seq ?? null,
     scheduled_start_date_time: slot ? at(opts.date, slot.start) : null,
-    scheduled_end_date_time: slot ? at(opts.date, slot.end) : null,
+    scheduled_end_date_time: slot ? dayjs(at(opts.date, slot.start)).add(SERVICE_MINUTES, 'minute').toDate() : null,
     delivery_address: street,
     original_delivery_address: place.street,
     delivery_city: place.city,
@@ -345,7 +349,7 @@ async function main() {
     warehouse_latitude: WAREHOUSE.lat, warehouse_longitude: WAREHOUSE.lon,
     cron_expression: '0 18 * * *', enabled: false,
     max_dos_per_slot: 5, planning_cutoff: '17:00', planning_run_offset_minutes: 60, nearby_km: 10,
-    base_delivery_minutes: 15, fallback_install_minutes: 0, updated_by: staff.admin.id,
+    base_delivery_minutes: SERVICE_MINUTES, fallback_install_minutes: 0, updated_by: staff.admin.id,
   }});
   await prisma.system_settings.createMany({ data: [
     { setting_key: 'failure_require_photo', setting_value: 'true', description: 'Require at least one evidence photo when confirming a delivery failure' },
