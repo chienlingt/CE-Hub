@@ -24,11 +24,14 @@ function assertDeadline(row, now = new Date()) {
 }
 function appointmentMetadata(detail, targetDate, policy, now = new Date()) {
   const values = detail.fallback_appointment;
-  const session = policy.sessionValues[values?.session];
+  // No preferred time in Odoo means no session. The DO is still imported, and an admin chooses the session by giving it a
+  // timeslot. A value that is present but not in the mapping is still refused.
+  const noSession = !values?.session;
+  const session = noSession ? null : policy.sessionValues[values.session];
   // Same string Odoo builds for its own request (GCA-APPT-{picking id}-{picking name}), so a later Send to CE Hub
   // from Odoo is recognised as a retry of this request instead of a conflicting second one.
   const reference = typeof values?.reference === 'string' && values.reference.trim() ? values.reference : `GCA-APPT-${detail.id}-${detail.name}`;
-  if (!APPOINTMENT_SESSIONS[session] || typeof reference !== 'string' || !reference.trim() || reference.length > 100) {
+  if ((!noSession && !APPOINTMENT_SESSIONS[session]) || typeof reference !== 'string' || !reference.trim() || reference.length > 100) {
     throw error('INVALID_FALLBACK_APPOINTMENT', 'Odoo preferred session is missing or invalid, or the appointment reference is too long. Correct the DO or approved mapping.', 400);
   }
   let date;
@@ -40,9 +43,9 @@ function appointmentMetadata(detail, targetDate, policy, now = new Date()) {
     if (Number.isFinite(instant.getTime())) date = malaysiaDate(instant);
   }
   if (date !== targetDate) throw error('APPOINTMENT_DATE_MISMATCH', 'Odoo appointment does not match the original target delivery date.', 400);
-  const start = new Date(`${date}T${APPOINTMENT_SESSIONS[session][0]}:00+08:00`);
-  if (now >= start) throw error('APPOINTMENT_WINDOW_EXPIRED', 'Appointment session has started or expired. Do not silently schedule late work.');
-  // Imported as a pending REQUEST with the preferred date and session. The booking is confirmed only when a CE Hub admin
+  const start = session ? new Date(`${date}T${APPOINTMENT_SESSIONS[session][0]}:00+08:00`) : null;
+  if (start && now >= start) throw error('APPOINTMENT_WINDOW_EXPIRED', 'Appointment session has started or expired. Do not silently schedule late work.');
+  // Imported as a pending REQUEST with the preferred date (and session, when Odoo has one). The booking is confirmed only when a CE Hub admin
   // approves the slot (POST /orders/:id/approve), which is what writes the confirmed date back to Odoo.
   return { appointment_status: 'requested', appointment_request_ref: reference.trim(),
     requested_appointment_date: date, requested_appointment_session: session,

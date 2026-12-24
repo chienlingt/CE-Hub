@@ -111,15 +111,18 @@ async function requestAppointment(payload) {
     const adoptsFallbackRequest = existing && existing.appointment_request_ref !== appointment.request_ref
       && existing.appointment_status === 'requested' && existing.appointment_requirements?.source === 'odoo_fallback'
       && existing.requested_appointment_date === appointment.requested_date
-      && existing.requested_appointment_session === appointment.requested_session;
+      // A DO imported without a preferred time takes the session Odoo now sends.
+      && [null, appointment.requested_session].includes(existing.requested_appointment_session);
     if (adoptsFallbackRequest) {
       const adopted = await tx.orders.update({ where: { id: existing.id }, data: {
         appointment_request_ref: appointment.request_ref,
+        requested_appointment_session: appointment.requested_session,
         appointment_requirements: appointment.requirements ?? Prisma.DbNull,
         delivery_document_requirement: appointment.delivery_document,
         updated_at: new Date(),
       } });
       existing.appointment_request_ref = adopted.appointment_request_ref;
+      existing.requested_appointment_session = adopted.requested_appointment_session;
       existing.appointment_requirements = adopted.appointment_requirements;
       existing.delivery_document_requirement = adopted.delivery_document_requirement;
     }

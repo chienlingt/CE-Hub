@@ -1700,6 +1700,10 @@ router.post('/:id/confirm-appointment', require('../middleware/odooApprovalAuth'
       return res.status(409).json({ error: `The appointment is ${order.appointment_status || 'not requested'}; only a requested appointment can be confirmed.`, code: 'APPOINTMENT_NOT_REQUESTED' });
     }
     if (!['Pending', 'Scheduled'].includes(order.order_status)) return res.status(409).json({ error: `Cannot confirm — order is already ${order.order_status}.` });
+    // Imported without a preferred time: the timeslot is what tells Odoo which session was confirmed.
+    if (!order.requested_appointment_session && !order.time_slot_id) {
+      return res.status(409).json({ error: 'This order has no preferred time. Give it a timeslot first, then confirm.', code: 'APPOINTMENT_SESSION_MISSING' });
+    }
 
     const updated = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(19761019)`;
