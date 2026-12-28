@@ -10,6 +10,7 @@ const { unitsFor } = require('./orderProductUnits');
 const { ODOO_LINE_MODEL, assertStoredLineIdentity } = require('./odooLineIdentity');
 const { sessionForWindow } = require('./odooAppointmentSessions');
 const { hasCompleteSerialAssignments } = require('./odooPreparation');
+const { toInternationalPhone } = require('../utils/phone');
 
 // Every timestamp sent to Odoo uses Malaysia time (UTC+8) — matches the
 // contract documented in Section 1 of the reference doc ("ISO 8601 in
@@ -30,6 +31,9 @@ function employeeDisplayName(emp) {
   return emp?.name || emp?.display_name || null;
 }
 
+// What resolveCrew reads from each driver/assistant row.
+const CREW_EMPLOYEE = { select: { name: true, display_name: true, contact_number: true } };
+
 // Driver/assistant/vehicle: prefer the trip-level override (set from departure
 // onward, may be reassigned per-trip) and fall back to the truck's default
 // assignment when no trip exists yet (e.g. the pre-departure `schedule` event).
@@ -43,10 +47,18 @@ function resolveCrew(timeSlots) {
     || truck?.employees_trucks_assistant_idToemployees || null;
 
   return {
-    driver_name:    employeeDisplayName(driverEmp),
-    assistant_name: employeeDisplayName(assistantEmp),
-    vehicle_plate:  truck?.plate_no || null,
+    driver_name:     employeeDisplayName(driverEmp),
+    driver_phone:    toInternationalPhone(driverEmp?.contact_number),
+    assistant_name:  employeeDisplayName(assistantEmp),
+    assistant_phone: toInternationalPhone(assistantEmp?.contact_number),
+    vehicle_plate:   truck?.plate_no || null,
   };
+}
+
+// Odoo gets the crew from trip approval onward. Until then the planned truck can still
+// change, so its crew is not sent. Once delivery work has started the crew always is.
+function awaitingTripApproval(order) {
+  return ['Pending', 'Scheduled'].includes(order?.order_status) && order.assignment_status !== 'approved';
 }
 
 // Per-line delivered quantity: prefer the real `delivered_quantity` column; fall
@@ -179,15 +191,15 @@ async function buildOdooEventPayload(orderId, ceHubStatus, db = prisma) {
           truck: {
             select: {
               id: true, plate_no: true, driver_id: true, assistant_id: true,
-              employees_trucks_driver_idToemployees:    { select: { name: true, display_name: true } },
-              employees_trucks_assistant_idToemployees: { select: { name: true, display_name: true } },
+              employees_trucks_driver_idToemployees:    CREW_EMPLOYEE,
+              employees_trucks_assistant_idToemployees: CREW_EMPLOYEE,
             },
           },
           lorry_trip: {
             select: {
               id: true, driver_id: true, assistant_id: true, truck_id: true,
-              employees_lorry_trips_driver_idToemployees:    { select: { name: true, display_name: true } },
-              employees_lorry_trips_assistant_idToemployees: { select: { name: true, display_name: true } },
+              employees_lorry_trips_driver_idToemployees:    CREW_EMPLOYEE,
+              employees_lorry_trips_assistant_idToemployees: CREW_EMPLOYEE,
             },
           },
         },
@@ -199,8 +211,11 @@ async function buildOdooEventPayload(orderId, ceHubStatus, db = prisma) {
   assertStoredLineIdentity(order.order_products, order.odoo_picking_id != null || order.order_products.some(item => item.odoo_line_id != null));
 
   const latestFailure = order.delivery_failure_events?.[0] || null;
-  const crew = resolveCrew(order.time_slots);
   const slot = order.time_slots;
+  // Picked follows Odoo's serial assignment, which can come before the trip is approved.
+  const crewHidden = ceHubStatus === 'Picked' && awaitingTripApproval(order);
+  const crewSlot = crewHidden ? null : slot;
+  const crew = resolveCrew(crewSlot);
   const attemptNo = attemptNumber(order);
 
   const orderLines = buildOrderLines(order.order_products, ceHubStatus);
@@ -222,9 +237,9 @@ async function buildOdooEventPayload(orderId, ceHubStatus, db = prisma) {
     attempt_ref:            attemptRef(order.id, attemptNo),
     trip_ref:               slot?.lorry_trip?.id || null,
     slot_ref:               order.time_slot_id || null,
-    driver_ref:             slot?.lorry_trip?.driver_id || slot?.truck?.driver_id || order.employee_id || null,
-    assistant_ref:          slot?.lorry_trip?.assistant_id || slot?.truck?.assistant_id || null,
-    vehicle_ref:            slot?.lorry_trip?.truck_id || slot?.truck?.id || slot?.truck_id || null,
+    driver_ref:             crewSlot?.lorry_trip?.driver_id || crewSlot?.truck?.driver_id || (crewHidden ? null : order.employee_id) || null,
+    assistant_ref:          crewSlot?.lorry_trip?.assistant_id || crewSlot?.truck?.assistant_id || null,
+    vehicle_ref:            crewSlot?.lorry_trip?.truck_id || crewSlot?.truck?.id || crewSlot?.truck_id || null,
     order_lines:            orderLines,
     ...(ceHubStatus === 'Delivered' && {
       is_partial: isPartial,
@@ -244,7 +259,9 @@ async function buildOdooEventPayload(orderId, ceHubStatus, db = prisma) {
       delivery_notes: order.delivery_notes || null,
     }),
     driver_name:            crew.driver_name,
+    driver_phone:           crew.driver_phone,
     assistant_name:         crew.assistant_name,
+    assistant_phone:        crew.assistant_phone,
     vehicle_plate:          crew.vehicle_plate,
     scheduled_start:        toMytIso(order.scheduled_start_date_time),
     scheduled_end:          toMytIso(order.scheduled_end_date_time),
@@ -272,15 +289,16 @@ async function buildAppointmentPayload(orderId, confirmationStatus, db = prisma)
         include: {
           truck: {
             select: {
-              plate_no: true,
-              employees_trucks_driver_idToemployees:    { select: { name: true, display_name: true } },
-              employees_trucks_assistant_idToemployees: { select: { name: true, display_name: true } },
+              plate_no: true, driver_id: true, assistant_id: true,
+              employees_trucks_driver_idToemployees:    CREW_EMPLOYEE,
+              employees_trucks_assistant_idToemployees: CREW_EMPLOYEE,
             },
           },
           lorry_trip: {
             select: {
-              employees_lorry_trips_driver_idToemployees:    { select: { name: true, display_name: true } },
-              employees_lorry_trips_assistant_idToemployees: { select: { name: true, display_name: true } },
+              driver_id: true, assistant_id: true,
+              employees_lorry_trips_driver_idToemployees:    CREW_EMPLOYEE,
+              employees_lorry_trips_assistant_idToemployees: CREW_EMPLOYEE,
             },
           },
         },
@@ -323,9 +341,13 @@ async function buildAppointmentPayload(orderId, confirmationStatus, db = prisma)
     order_line_model:         ODOO_LINE_MODEL,
     order_lines:              orderLines,
     confirmed_quantity_total: confirmed ? orderLines.reduce((sum, line) => sum + (line.confirmed_quantity || 0), 0) : null,
-    driver_name:              crew.driver_name    || null,
-    assistant_name:           crew.assistant_name || null,
-    vehicle_plate:            crew.vehicle_plate  || null,
+    driver_name:              crew.driver_name     || null,
+    driver_phone:             crew.driver_phone    || null,
+    driver_ref:               (withTrip && (slot.lorry_trip?.driver_id || slot.truck?.driver_id)) || null,
+    assistant_name:           crew.assistant_name  || null,
+    assistant_phone:          crew.assistant_phone || null,
+    assistant_ref:            (withTrip && (slot.lorry_trip?.assistant_id || slot.truck?.assistant_id)) || null,
+    vehicle_plate:            crew.vehicle_plate   || null,
     message:                  confirmed ? null : order.appointment_message || null,
     timestamp:                toMytIso(new Date()),
   };
@@ -374,5 +396,5 @@ function buildAppointmentDecisionPayload(request, order) {
 
 module.exports = {
   buildOdooEventPayload, buildAppointmentPayload, buildAppointmentDecisionPayload, buildOrderLines,
-  toMytIso, attemptNumber, attemptRef, resolveCrew,
+  toMytIso, attemptNumber, attemptRef, resolveCrew, awaitingTripApproval, CREW_EMPLOYEE,
 };

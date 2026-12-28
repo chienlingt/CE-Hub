@@ -7,14 +7,16 @@
 // affected slots before saving and call notifyCrewChange afterwards; every affected DO
 // whose crew actually changed gets one DRIVER_CHANGED event.
 //
-// Affected DO: Odoo-managed, appointment confirmed, not yet Delivered/Failed/Cancelled/Completed.
+// Affected DO: Odoo-managed, appointment confirmed, trip approved, not yet
+// Delivered/Failed/Cancelled/Completed. Before trip approval Odoo has no crew to update;
+// the approval sends the crew that applies by then. A new contact number on its own is
+// not a crew change: it goes out with the DO's next event.
 
 const prisma = require('../prismaClient');
-const { buildOdooEventPayload, resolveCrew } = require('./odooPayloadBuilder');
+const { buildOdooEventPayload, resolveCrew, awaitingTripApproval, CREW_EMPLOYEE } = require('./odooPayloadBuilder');
 const { enqueueOdooOrderEvent, odooEventKey } = require('./odooEventOutbox');
 
 const FINAL_STATUSES = ['Delivered', 'Failed', 'Cancelled', 'Completed'];
-const EMPLOYEE_NAME = { select: { name: true, display_name: true } };
 
 async function crewsBySlot(db, slotIds) {
   if (!slotIds?.length) return new Map();
@@ -23,9 +25,9 @@ async function crewsBySlot(db, slotIds) {
     select: {
       id: true, truck_id: true,
       truck: { select: { id: true, plate_no: true, driver_id: true, assistant_id: true,
-        employees_trucks_driver_idToemployees: EMPLOYEE_NAME, employees_trucks_assistant_idToemployees: EMPLOYEE_NAME } },
+        employees_trucks_driver_idToemployees: CREW_EMPLOYEE, employees_trucks_assistant_idToemployees: CREW_EMPLOYEE } },
       lorry_trip: { select: { id: true, truck_id: true, driver_id: true, assistant_id: true,
-        employees_lorry_trips_driver_idToemployees: EMPLOYEE_NAME, employees_lorry_trips_assistant_idToemployees: EMPLOYEE_NAME } },
+        employees_lorry_trips_driver_idToemployees: CREW_EMPLOYEE, employees_lorry_trips_assistant_idToemployees: CREW_EMPLOYEE } },
     },
   });
   return new Map(slots.map(slot => [slot.id, {
@@ -70,10 +72,11 @@ async function notifyCrewChange(before, db = prisma) {
       time_slot_id: { in: changed }, odoo_order_ref: { not: null },
       appointment_status: 'confirmed', order_status: { notIn: FINAL_STATUSES },
     },
-    select: { id: true, time_slot_id: true },
+    select: { id: true, time_slot_id: true, order_status: true, assignment_status: true },
   });
   let queued = 0;
   for (const order of orders) {
+    if (awaitingTripApproval(order)) continue;
     const payload = await buildOdooEventPayload(order.id, 'DriverChanged', db);
     if (!payload?.do_ref) continue;
     const previous = before.get(order.time_slot_id) || {};
@@ -84,7 +87,8 @@ async function notifyCrewChange(before, db = prisma) {
       payload: {
         ...payload, order_lines: [],
         previous_crew: {
-          driver_name: previous.driver_name || null, assistant_name: previous.assistant_name || null,
+          driver_name: previous.driver_name || null, driver_phone: previous.driver_phone || null,
+          assistant_name: previous.assistant_name || null, assistant_phone: previous.assistant_phone || null,
           vehicle_plate: previous.vehicle_plate || null, driver_ref: previous.driver_ref || null,
           assistant_ref: previous.assistant_ref || null, vehicle_ref: previous.vehicle_ref || null,
         },

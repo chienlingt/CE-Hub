@@ -469,6 +469,31 @@ async function getOrderDetail(odooPickingId, { fallbackPolicy = null } = {}) {
   };
 }
 
+// Crew fields on stock.picking (GCA info pack 5.4, confirmed names). Phones are +60123456789;
+// refs are CE Hub employee ids.
+function crewFields(payload) {
+  return {
+    x_driver_name:     payload?.driver_name     || false,
+    x_driver_phone:    payload?.driver_phone    || false,
+    x_driver_ref:      payload?.driver_ref      || false,
+    x_assistant_name:  payload?.assistant_name  || false,
+    x_assistant_phone: payload?.assistant_phone || false,
+    x_assistant_ref:   payload?.assistant_ref   || false,
+    x_vehicle_plate:   payload?.vehicle_plate   || false,
+  };
+}
+
+// The crew follows the appointment: written once the trip is approved, blank before that and
+// after an undone approval, a rejection or an approved edit/cancel. A separate, non-fatal
+// write, so a crew field problem never blocks the appointment result itself.
+async function writeOdooCrew(pickingId, payload) {
+  if (process.env.ODOO_SEND_EXTENDED_FIELDS !== 'true') return null;
+  return callModel('stock.picking', 'write', [[pickingId], crewFields(payload)]).catch(err => {
+    console.error(`[Odoo] crew fields not written for picking ${pickingId} (non-fatal):`, err.message);
+    return null;
+  });
+}
+
 /**
  * Write the richer, still-unconfirmed fields (scheduled/delivered time, failure
  * reason, driver/assistant name) back to the Odoo Delivery Order, on top of the
@@ -498,9 +523,7 @@ async function writeOdooExtendedFields(odooOrderRef, payload) {
     x_scheduled_date_end:   payload?.scheduled_end   || false,
     x_delivered_time:       payload?.delivered_time  || false,
     x_failure_reason:       payload?.failure_reason  || false,
-    x_driver_name:          payload?.driver_name     || false,
-    x_assistant_name:       payload?.assistant_name  || false,
-    x_vehicle_plate:        payload?.vehicle_plate   || false,
+    ...crewFields(payload),
   }]).catch(err => {
     console.error(`[Odoo] writeOdooExtendedFields failed for ${odooOrderRef} (non-fatal, extended fields unconfirmed):`, err.message);
     return null;
@@ -593,6 +616,7 @@ async function writeOdooAppointmentResult(odooOrderRef, payload) {
     x_appointment_message:  payload.message || false,
   }]);
   if (accepted !== true) throw new Error('Odoo did not acknowledge appointment confirmation fields.');
+  await writeOdooCrew(pickingId, payload);
   await postOdooLogNote(pickingId, [
     `CE Hub appointment ${payload.confirmation_status}${payload.request_ref ? ` (request ${payload.request_ref})` : ''}.`,
     payload.confirmed_date && `Confirmed: ${payload.confirmed_date} ${payload.confirmed_session || ''} ${payload.scheduled_start || ''} – ${payload.scheduled_end || ''}`,
@@ -640,6 +664,7 @@ async function writeOdooAppointmentDecision(odooOrderRef, payload) {
     }),
   }]);
   if (accepted !== true) throw new Error('Odoo did not acknowledge appointment decision fields.');
+  if (payload.clear_confirmed_appointment) await writeOdooCrew(pickingId, null);
   const previous = payload.previous_appointment || {};
   await postOdooLogNote(pickingId, [
     `CE Hub ${payload.decision} the appointment ${payload.action} request${payload.request_ref ? ` ${payload.request_ref}` : ''}.`,

@@ -25,7 +25,7 @@
 //                             ORDER_SCHEDULED         → writeOdooDeliveryStatus('Scheduled' — no-op) + extended fields
 //                             ORDER_APPROVAL_CANCELLED → clears the confirmed appointment (extended fields)
 //                             (both legacy — no longer enqueued; kept so queued rows drain)
-//                             APPOINTMENT_CONFIRMATION    → writeOdooAppointmentResult (FRD INT-04)
+//                             APPOINTMENT_CONFIRMATION    → writeOdooAppointmentResult (FRD INT-04) + crew fields once the trip is approved
 //                             APPOINTMENT_CHANGE_DECISION → writeOdooAppointmentDecision (FRD INT-11)
 //   target: 'notification'  — CUSTOMER_ON_THE_WAY / CUSTOMER_D1_REMINDER → no-op (Odoo messages customers)
 //   target: 'internal'      — SLOT_DEPARTED / SLOT_ENDED → no-op (logging only)
@@ -179,7 +179,8 @@ async function handleOrderApprovalCancelled(row) {
 
   await writeOdooExtendedFields(odooRef, {
     ...payload,
-    scheduled_start: null, scheduled_end: null, driver_name: null, assistant_name: null,
+    scheduled_start: null, scheduled_end: null,
+    driver_name: null, driver_phone: null, driver_ref: null, assistant_name: null, assistant_phone: null, assistant_ref: null,
   });
   console.log(`[OutboxWorker] ORDER_APPROVAL_CANCELLED: cleared confirmed appointment for ${odooRef}`);
 }

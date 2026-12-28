@@ -54,7 +54,9 @@ function eventTypeFor(row) {
 function crewOf(payload) {
   return {
     driver_name: payload.driver_name ?? null,
+    driver_phone: payload.driver_phone ?? null,
     assistant_name: payload.assistant_name ?? null,
+    assistant_phone: payload.assistant_phone ?? null,
     driver_ref: payload.driver_ref ?? null,
     assistant_ref: payload.assistant_ref ?? null,
     vehicle_plate: payload.vehicle_plate ?? null,
