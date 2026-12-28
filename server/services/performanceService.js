@@ -313,6 +313,22 @@ const itemRow = row => ({
   classification_source: row.classification_source ?? null,
 });
 
+// Odoo's product type (storable | consumable | service) per item, from the newest order line
+// that carries one. Display only: it never sets the item type, times or points.
+async function odooTypesByItem(db) {
+  const lines = await db.order_products.findMany({
+    where: { odoo_product_name: { not: null }, odoo_product_type: { not: null } },
+    distinct: ['odoo_product_name'], orderBy: { id: 'desc' },
+    select: { odoo_product_name: true, odoo_product_type: true },
+  });
+  const types = new Map();
+  for (const line of lines) {
+    const key = itemKey(line.odoo_product_name);
+    if (!types.has(key)) types.set(key, line.odoo_product_type);
+  }
+  return types;
+}
+
 async function pickUpOrderItems(db) {
   const lines = await db.order_products.groupBy({ by: ['odoo_product_name'], where: { odoo_product_name: { not: null } } });
   await ensureItemRates(lines.map(line => line.odoo_product_name), db);
@@ -353,14 +369,15 @@ async function listItemRates(db = prisma) {
   // Pick up items from order lines first, so new ones appear for review.
   await pickUpOrderItems(db);
   await refreshSuggestions(db);
-  const [rows, itemTypes] = await Promise.all([
+  const [rows, itemTypes, odooTypes] = await Promise.all([
     db.item_point_rates.findMany({
       orderBy: { item_name: 'asc' },
       include: { item_type: { select: ITEM_TYPE_SELECT }, suggested_item_type: { select: { id: true, name: true, active: true } } },
     }),
     listItemTypes(db),
+    odooTypesByItem(db),
   ]);
-  const items = rows.map(itemRow);
+  const items = rows.map(row => ({ ...itemRow(row), odoo_product_type: odooTypes.get(itemKey(row.item_name)) ?? null }));
   return { pending_review: items.filter(item => item.needs_review).length, items, item_types: itemTypes };
 }
 

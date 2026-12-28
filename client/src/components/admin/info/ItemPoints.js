@@ -21,6 +21,9 @@ import { ITEM_REVIEW_CHANGED } from '../../../hooks/usePendingItemReviews';
 // and points can be set per product, with or without a type; giving it a type
 // fills in the type's default points if it has none yet. Points changes apply to
 // orders completed from now on; points already earned never change.
+//
+// Odoo type is Odoo's own product type, for reference only: it does not affect the
+// item type, times, installer or points.
 
 const control = `rounded-md border border-gray-300 bg-white px-2 py-1 text-sm ${FOCUS_RING} disabled:bg-gray-100`;
 const notifyChanged = () => window.dispatchEvent(new Event(ITEM_REVIEW_CHANGED));
@@ -190,6 +193,8 @@ function TypePicker({ item, activeTypes, onChange, disabled }) {
   );
 }
 
+const ODOO_TYPE_LABELS = { storable: 'Storable', consumable: 'Consumable', service: 'Service' };
+
 export default function ItemPoints() {
   const [items, setItems] = useState([]);
   // Ids that needed review since the page opened. They stay in the top group
@@ -286,10 +291,11 @@ export default function ItemPoints() {
       {error && <p role="alert" className="mx-4 mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">Could not load items: {error}</p>}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[960px] text-sm">
+        <table className="w-full min-w-[1060px] text-sm">
           <thead className="bg-gray-50 text-left text-xs font-medium text-gray-600">
             <tr>
               <th scope="col" className="px-4 py-2">Product name</th>
+              <th scope="col" className="px-4 py-2" title="Product type in Odoo. For reference only.">Odoo type</th>
               <th scope="col" className="px-4 py-2">Item type</th>
               <th scope="col" className="border-l border-gray-200 px-4 py-2">Install</th>
               <th scope="col" className="px-4 py-2">Dismantle</th>
@@ -298,9 +304,9 @@ export default function ItemPoints() {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {loading && <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-500">Loading items…</td></tr>}
+            {loading && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Loading items…</td></tr>}
             {!loading && rows.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-500">
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">
                 {search ? 'No products match your search.' : 'No products yet. They appear here once they are on an order.'}
               </td></tr>
             )}
@@ -312,6 +318,7 @@ export default function ItemPoints() {
                     <span className="text-gray-900">{item.item_name}</span>
                     {item.needs_review && <span className={`ml-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${badgeClass('amber')}`}>Needs review</span>}
                   </td>
+                  <td className="px-4 py-2 text-gray-600">{ODOO_TYPE_LABELS[item.odoo_product_type] ?? '—'}</td>
                   <td className="px-4 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       {item.needs_review && item.suggested_item_type && (

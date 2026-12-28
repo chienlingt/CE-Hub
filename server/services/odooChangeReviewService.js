@@ -34,6 +34,9 @@ function canonicalLines(items) {
     tracking: item.serial_tracking || 'serial', serial_numbers: unitsFor(item).map(unit => unit.assigned_serial).filter(Boolean),
   })).sort((a, b) => a.order_line_id - b.order_line_id);
 }
+// product_type is informational: it travels with a reviewed change so the line can store it,
+// but it is not a change to review and must not alter a request's identity.
+const withoutType = lines => lines.map(({ product_type: _type, ...line }) => line);
 function snapshot(order) {
   return plain({
     order: Object.fromEntries(['id', 'order_status', 'odoo_picking_id', 'doo_ready', 'time_slot_id', 'employee_id', 'updated_at', ...Object.values(HEADER_FIELDS).map(v => v[0])].map(key => [key, order[key] ?? null])),
@@ -55,7 +58,8 @@ function cleanPayload(payload, order, kind) {
   const lines = normalizePreparation(payload.order_lines, ready);
   const cleaned = { id: payload.id, name: payload.name, order_line_model: 'stock.move', doo_ready: ready,
     order_lines: lines.map(item => ({ order_line_id: item.odoo_line_id, product_name: item.odoo_product_name,
-      product_uom_qty: item.quantity, prepared_quantity: item.prepared_quantity, tracking: item.serial_tracking, serial_numbers: item.assigned_serials })).sort((a, b) => a.order_line_id - b.order_line_id) };
+      product_uom_qty: item.quantity, prepared_quantity: item.prepared_quantity, tracking: item.serial_tracking, serial_numbers: item.assigned_serials,
+      ...(item.odoo_product_type && { product_type: item.odoo_product_type }) })).sort((a, b) => a.order_line_id - b.order_line_id) };
   if (kind === 'order') for (const key of [...Object.keys(HEADER_FIELDS), ...Object.keys(CUSTOMER_FIELDS)]) {
     if (!payload[key]) continue; // Match existing import semantics: absent/empty means unchanged.
     if (typeof payload[key] !== 'string') throw preparationError(`${key} must be a string.`);
@@ -79,7 +83,7 @@ function changesFor(order, payload, kind) {
   for (const id of new Set([...old.keys(), ...incoming.keys()])) {
     const before = old.get(id), after = incoming.get(id);
     const title = `${after?.product_name || before?.product_name || 'Item'} · move ${id}`;
-    if (!before || !after) add(`line:${id}`, `${title} (${after ? 'add item' : 'remove item'})`, before, after);
+    if (!before || !after) add(`line:${id}`, `${title} (${after ? 'add item' : 'remove item'})`, before, after && withoutType([after])[0]);
     else for (const [key, label] of Object.entries({ product_name: 'item name', product_uom_qty: 'required quantity', prepared_quantity: 'prepared quantity', tracking: 'tracking', serial_numbers: 'assigned serials' })) add(`line:${id}:${key}`, `${title} · ${label}`, before[key], after[key]);
   }
   return changes;
@@ -87,7 +91,7 @@ function changesFor(order, payload, kind) {
 function approvalBlockers(order, payload, kind) {
   const blockers = [];
   try { assertStoredLineIdentity(order.order_products, true); } catch (error) { blockers.push(error.message); }
-  const linesChanged = !same(canonicalLines(order.order_products), [...payload.order_lines].sort((a, b) => a.order_line_id - b.order_line_id));
+  const linesChanged = !same(canonicalLines(order.order_products), withoutType(payload.order_lines).sort((a, b) => a.order_line_id - b.order_line_id));
   const progress = order.order_products.some(item => unitsFor(item).some(unit => unit.handling_status !== 'pending'));
   if ((progress || FINAL_OR_MOVING.includes(order.order_status)) && (linesChanged || (order.doo_ready ?? false) !== payload.doo_ready)) blockers.push('Preparation/items cannot change after scanning, departure or a final outcome. Use a separate reconciliation workflow; scans and delivery outcomes will not be reset.');
   if (order.order_status === 'Scheduled') {
@@ -107,7 +111,7 @@ async function saveChangeRequest(payload, kind) {
     const changes = changesFor(order, cleaned, kind);
     if (!changes.length) return { success: true, action: 'unchanged', order_id: order.id };
     const before = snapshot(order), baseline = hash(before);
-    const key = hash({ orderId: order.id, kind, cleaned, baseline });
+    const key = hash({ orderId: order.id, kind, cleaned: { ...cleaned, order_lines: withoutType(cleaned.order_lines) }, baseline });
     const request = await tx.odoo_change_requests.upsert({ where: { request_key: key }, update: {}, create: {
       order_id: order.id, do_ref: order.odoo_order_ref, request_kind: kind, request_key: key,
       payload: cleaned, before_snapshot: before, baseline_hash: baseline, changes, status: 'pending',

@@ -1,6 +1,7 @@
 const axios = require('axios');
 const { loadFallbackPolicy, fallbackDomain } = require('./odooFallbackPolicy');
 const { ODOO_LINE_MODEL, assertOutboundLineIdentity } = require('./odooLineIdentity');
+const { normalizeProductType } = require('./odooPreparation');
 
 const ODOO_URL      = process.env.ODOO_URL;
 const ODOO_DB       = process.env.ODOO_DB;
@@ -422,8 +423,9 @@ async function getOrderDetail(odooPickingId, { fallbackPolicy = null } = {}) {
   }
 
   const productIds = [...new Set(moves.map(move => move.product_id?.[0]).filter(Boolean))];
-  const productTracking = productIds.length ? await callModel('product.product', 'read', [productIds], { fields: ['id', 'tracking'] }) : [];
+  const productTracking = productIds.length ? await callModel('product.product', 'read', [productIds], { fields: ['id', 'tracking', 'detailed_type'] }) : [];
   const trackingByProduct = new Map(productTracking.map(product => [product.id, product.tracking]));
+  const typeByProduct = new Map(productTracking.map(product => [product.id, normalizeProductType(product.detailed_type)]));
   const preparedLines = new Map();
   for (const move of moves) {
     const id = move.id;
@@ -436,6 +438,7 @@ async function getOrderDetail(odooPickingId, { fallbackPolicy = null } = {}) {
       product_uom_qty: move.product_uom_qty,
       prepared_quantity: preparedField ? move[preparedField] : null,
       tracking, serial_numbers: [...(serialByMove[id] || [])],
+      product_type: typeByProduct.get(move.product_id?.[0]) ?? null,
     });
   }
   if (preparedLines.size !== new Set(picking.move_ids || []).size) throw new Error(`DOO ${picking.name}: incomplete stock.move snapshot.`);

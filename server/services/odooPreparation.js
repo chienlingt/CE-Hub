@@ -7,6 +7,15 @@ function preparationError(message, code = 'INVALID_PREPARATION', status = 400) {
 
 const isOdooManaged = (order, item) => order?.odoo_picking_id != null || item?.odoo_line_id != null;
 
+// Odoo's product type: the webhook sends storable/consumable/service, a JSON-RPC read gives
+// product.detailed_type (product/consu/service). It is only informational, so a missing or
+// unknown value never rejects a line: undefined leaves the stored type as it is.
+const PRODUCT_TYPES = { product: 'storable', storable: 'storable', consu: 'consumable', consumable: 'consumable', service: 'service' };
+function normalizeProductType(value) {
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return Object.hasOwn(PRODUCT_TYPES, key) ? PRODUCT_TYPES[key] : undefined;
+}
+
 function normalizePreparation(lines, ready = false) {
   if (!Array.isArray(lines) || !lines.length) throw preparationError('At least one Odoo order line is required.');
   const ids = new Set(), serials = new Set();
@@ -32,9 +41,10 @@ function normalizePreparation(lines, ready = false) {
       serials.add(key);
     });
     if (ready && (prepared !== quantity || (tracking === 'serial' && assigned.length !== prepared))) throw preparationError(`Line ${id}: DOO Ready requires the full required quantity to be prepared and all serial-tracked units assigned.`);
+    const productType = normalizeProductType(line.product_type);
     return { odoo_line_id: id, odoo_line_model: ODOO_LINE_MODEL, odoo_product_name: line.product_name.trim(), quantity,
       prepared_quantity: prepared, serial_tracking: tracking, assigned_serials: assigned,
-      assigned_serial: assigned[0] || null };
+      assigned_serial: assigned[0] || null, ...(productType && { odoo_product_type: productType }) };
   });
 }
 
@@ -82,4 +92,4 @@ function hasCompleteSerialAssignments(items = []) {
   });
 }
 
-module.exports = { normalizePreparation, mergePreparationUnits, preparationProblem, preparationError, isOdooManaged, hasCompleteSerialAssignments };
+module.exports = { normalizePreparation, normalizeProductType, mergePreparationUnits, preparationProblem, preparationError, isOdooManaged, hasCompleteSerialAssignments };
