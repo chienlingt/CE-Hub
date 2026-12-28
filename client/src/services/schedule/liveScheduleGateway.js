@@ -79,6 +79,7 @@ export function recommendationFromServer(data = {}) {
       windowId: SESSION_WINDOW[o.session] ?? null,
       label: o.label,
       reason: o.reason,
+      warning: o.warning ?? null,
     })),
     reasons: (data.reasons ?? []).map(r => `${r.label} — ruled out ${r.count} of ${r.of} sessions`),
     notes: data.notes ?? [],
@@ -140,6 +141,10 @@ export function planStatusFromServer(dates = {}) {
       warningSource: entry?.warning_source ?? null,
       warnings: entry?.warnings ?? 0,
       warningList: (entry?.warning_deferrals ?? []).map(deferralFromServer),
+      // DOs planned on a team without the skilled driver they need.
+      skillWarnings: (entry?.skill_warnings ?? []).map(w => ({
+        orderId: w.order_id, ref: w.ref ?? null, windowId: SESSION_WINDOW[w.session] ?? null, teamName: w.team ?? null,
+      })),
     };
   }
   return out;
@@ -174,6 +179,9 @@ export const liveScheduleGateway = {
       apiFetch('buildings'),
       apiFetch('customers'),
       apiFetch('products'),
+      // Which products need a skilled driver. Admin only: without it (a
+      // view-only login) the Board falls back to the products' own flag.
+      rawRequest('scheduler/recommend/items'),
     ]);
 
     const allSlots = settled(results, 0, 'time-slots');
@@ -202,6 +210,7 @@ export const liveScheduleGateway = {
         buildings: settled(results, 6, 'buildings'),
         customers: settled(results, 7, 'customers'),
         products: settled(results, 8, 'products'),
+        itemRules: results[9].value?.data?.items ?? [],
       }),
       range,
       scenario: null,

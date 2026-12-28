@@ -34,10 +34,10 @@ async function loadTrucks(db = prisma) {
 async function loadTeams(db = prisma) {
   const rows = await db.teams.findMany({
     include: {
-      primary_driver: { select: { id: true, name: true, display_name: true, off_day: true } },
-      assistant_driver: { select: { id: true, name: true, display_name: true, off_day: true } },
+      primary_driver: { select: { id: true, name: true, display_name: true, off_day: true, skilled_flag: true } },
+      assistant_driver: { select: { id: true, name: true, display_name: true, off_day: true, skilled_flag: true } },
       truck: { select: { id: true, plate_no: true } },
-      assignments: { include: { employee: { select: { id: true, name: true, display_name: true, active_flag: true, off_day: true } } } },
+      assignments: { include: { employee: { select: { id: true, name: true, display_name: true, active_flag: true, off_day: true, skilled_flag: true } } } },
     },
     orderBy: { team_type: 'asc' },
   });
@@ -49,7 +49,7 @@ async function loadTeams(db = prisma) {
       const name = personName(employee);
       if (!employee || !name || seen.has(employee.id)) return;
       seen.add(employee.id);
-      members.push({ id: employee.id, name, role, off_day: employee.off_day ?? null });
+      members.push({ id: employee.id, name, role, off_day: employee.off_day ?? null, skilled: Boolean(employee.skilled_flag) });
     };
     add(t.primary_driver, 'Driver');
     add(t.assistant_driver, 'Assistant');

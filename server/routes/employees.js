@@ -14,6 +14,12 @@ function applyOffDay(data) {
   return null;
 }
 
+/** skilled_flag must be a real boolean when sent; returns an error message or null. */
+function checkSkilled(data) {
+  if (!('skilled_flag' in data) || typeof data.skilled_flag === 'boolean') return null;
+  return 'skilled_flag must be true or false';
+}
+
 // GET /api/employees - Get all employees
 router.get('/', async (req, res) => {
   try {
@@ -69,8 +75,8 @@ router.post('/', async (req, res) => {
 
     // Convert role field to role_id for foreign key
     const createData = { ...data };
-    const offDayError = applyOffDay(createData);
-    if (offDayError) return res.status(400).json({ error: offDayError });
+    const fieldError = applyOffDay(createData) ?? checkSkilled(createData);
+    if (fieldError) return res.status(400).json({ error: fieldError });
     if (role) {
       createData.role_id = role;
     }
@@ -102,8 +108,8 @@ router.put('/:id', async (req, res) => {
 
     // Convert role field to role_id for foreign key
     const updateData = { ...data };
-    const offDayError = applyOffDay(updateData);
-    if (offDayError) return res.status(400).json({ error: offDayError });
+    const fieldError = applyOffDay(updateData) ?? checkSkilled(updateData);
+    if (fieldError) return res.status(400).json({ error: fieldError });
     if (role !== undefined) {
       updateData.role_id = role || null;
     }

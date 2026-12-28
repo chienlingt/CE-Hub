@@ -199,22 +199,21 @@ export const TRUCKS = [
 // so on Thursdays that crew runs short-staffed.
 const EXTRA_OFF_DAYS = { 'e-15': 'Sunday', 'e-25': 'Wednesday', 'e-26': 'Thursday' };
 
-// Installer capability is inferred from role name, which is how
-// server/services/scheduler.js:499 already does it.
+// skilled_flag: can handle large items (Information > Employee).
 export const EMPLOYEES = [
   { id: 'e-01', name: 'Razif Hamzah',    role: { name: 'Delivery Team' }, contact_number: '012-3330101' },
-  { id: 'e-02', name: 'Suresh Kumar',    role: { name: 'Installer' },     contact_number: '012-3330102' },
+  { id: 'e-02', name: 'Suresh Kumar',    role: { name: 'Delivery Team' }, skilled_flag: true, contact_number: '012-3330102' },
   { id: 'e-03', name: 'Ah Meng Tan',     role: { name: 'Delivery Team' }, contact_number: '012-3330103' },
-  { id: 'e-04', name: 'Faizal Rahman',   role: { name: 'Installer' },     contact_number: '012-3330104' },
+  { id: 'e-04', name: 'Faizal Rahman',   role: { name: 'Delivery Team' }, skilled_flag: true, contact_number: '012-3330104' },
   { id: 'e-05', name: 'Devan Pillai',    role: { name: 'Delivery Team' }, contact_number: '012-3330105' },
   { id: 'e-06', name: 'Wei Jie Lim',     role: { name: 'Delivery Team' }, contact_number: '012-3330106' },
-  { id: 'e-07', name: 'Haziq Idris',     role: { name: 'Installer' },     contact_number: '012-3330107' },
+  { id: 'e-07', name: 'Haziq Idris',     role: { name: 'Delivery Team' }, skilled_flag: true, contact_number: '012-3330107' },
   { id: 'e-08', name: 'Kumaran Raj',     role: { name: 'Delivery Team' }, contact_number: '012-3330108' },
   { id: 'e-09', name: 'Syafiq Noor',     role: { name: 'Delivery Team' }, contact_number: '012-3330109' },
-  { id: 'e-10', name: 'Boon Hock Chee',  role: { name: 'Installer' },     contact_number: '012-3330110' },
+  { id: 'e-10', name: 'Boon Hock Chee',  role: { name: 'Delivery Team' }, skilled_flag: true, contact_number: '012-3330110' },
   { id: 'e-11', name: 'Arif Zulkifli',   role: { name: 'Delivery Team' }, contact_number: '012-3330111' },
   { id: 'e-12', name: 'Jason Yap',       role: { name: 'Delivery Team' }, contact_number: '012-3330112' },
-  { id: 'e-13', name: 'Mohan Das',       role: { name: 'Installer' },     contact_number: '012-3330113' },
+  { id: 'e-13', name: 'Mohan Das',       role: { name: 'Delivery Team' }, skilled_flag: true, contact_number: '012-3330113' },
   { id: 'e-14', name: 'Chong Wei Seng',  role: { name: 'Delivery Team' }, contact_number: '012-3330114' },
   // Crews for the rest of the fleet, so every lorry but one has a paired team.
   ...[
@@ -227,17 +226,18 @@ export const EMPLOYEES = [
   ].map((name, i) => ({
     id: `e-${String(i + 15).padStart(2, '0')}`,
     name,
-    // Every third extra crew member is an installer, so installer-capable and
-    // delivery-only teams are both present across the fleet.
-    role: { name: i % 3 === 1 ? 'Installer' : 'Delivery Team' },
+    // Every third extra crew member is skilled, so teams with and without a
+    // skilled driver are both present across the fleet.
+    role: { name: 'Delivery Team' },
+    skilled_flag: i % 3 === 1,
     contact_number: `012-3330${String(i + 15).padStart(3, '0')}`,
     ...(EXTRA_OFF_DAYS[`e-${String(i + 15).padStart(2, '0')}`] ? { off_day: EXTRA_OFF_DAYS[`e-${String(i + 15).padStart(2, '0')}`] } : {}),
   })),
 ];
 
 // One team per lorry. The pairing (teams.truck_id) is set on the Information
-// panel and is what the Board shows. Team A/C/E/G carry an installer; B/D/F do
-// not — so the installer-skill constraint has something real to fail against.
+// panel and is what the Board shows. Team A/C/E/G carry a skilled driver;
+// B/D/F do not — so the skill check has something real to warn about.
 // Team G is unavailable, and tk-21 has no team at all, so both "no crew"
 // states appear in the demo.
 const BASE_TEAMS = [

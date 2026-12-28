@@ -220,7 +220,7 @@ async function recommendSlots(input, { now = new Date(), db = prisma } = {}) {
   const to = dates[dates.length - 1];
 
   // Step 3. Load everything in parallel. describeJob looks up the new DO's items
-  // on Information > Item (install/dismantle minutes, installer need) and their
+  // on Information > Item (install/dismantle minutes, skilled-driver need) and their
   // package sizes in products. Booked DOs are open orders on a slot plus orders
   // Odoo booked for a session that are not on a slot yet.
   const [job, truckRows, teams, blockoffs, slots, booked, buildings] = await Promise.all([
@@ -277,8 +277,8 @@ async function recommendSlots(input, { now = new Date(), db = prisma } = {}) {
   const distance = await nearbyDistances(origin.coords, booked, nearbyKm);
 
   // Step 8. Hard checks per date + session: session open, building access, DO
-  // cap, delivery team, installer team, truck, truck space, visit length,
-  // team hours.
+  // cap, delivery team, truck, truck space, visit length, team hours. No
+  // skilled driver free is a warning only.
   // Also counts nearby DOs per session.
   const windows = spec.evaluateWindows({
     dates, settings, job, building, trucks, teams, blockoffs, bookings,

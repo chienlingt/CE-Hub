@@ -12,7 +12,7 @@
 //        fixed    approved (or already under way) on a team's trip; they stay
 //        not confirmed  Odoo DOs still 'requested': never placed, taken off any
 //                 unapproved trip, and recorded as NOT_CONFIRMED deferrals
-//   2. Describe each DO: service minutes, installer need, volume, coordinates
+//   2. Describe each DO: service minutes, skilled-driver need, volume, coordinates
 //   3. Per session: B.2 groups nearby DOs, B.1 packs them into team trips
 //   4. Dry run stops here (estimated travel only, nothing written)
 //   5. Commit trips as 'assigned' (admin approves later); unassign movable DOs
@@ -489,6 +489,12 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
       ...notConfirmed.map(n => [n.order.id, n.order.odoo_order_ref || n.order.id.slice(0, 8)]),
       ...described.map(d => [d.id, d.ref]),
     ]);
+    const skillWarnings = plan.skillWarnings(
+      trips, described, Object.fromEntries(sessionPlans.map(p => [p.session, p.crews])),
+    ).map(w => ({
+      order_id: w.order_id, ref: refById.get(w.order_id) ?? null, session: w.session,
+      team_id: w.crew_id, team: crewName.get(w.crew_id)?.name ?? null,
+    }));
     const summary = {
       date,
       dry_run: dryRun,
@@ -518,6 +524,8 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
         detail: l.detail,
         suggestion: suggestions.get(l.order_id) ?? null,
       })),
+      // Planned on a team with no skilled driver although the DO needs one.
+      skill_warnings: skillWarnings,
       routing: routing_results,
     };
 
@@ -590,7 +598,8 @@ async function runForecast({ now = new Date(), db = prisma } = {}) {
 /**
  * Per date in [from, to]: the latest completed, committed run and the DOs it
  * could not place. The Board shows the run line under "Plan {date}" and the
- * deferral reason + suggestion in the unscheduled panel. Dates with no run
+ * deferral reason + suggestion in the unscheduled panel. skill_warnings lists
+ * DOs planned on a team without the skilled driver they need. Dates with no run
  * are left out.
  * @returns {Promise<Record<string, {last_run, deferrals}>>}
  */
@@ -644,6 +653,7 @@ async function planStatus({ from, to, now = new Date(), db = prisma } = {}) {
       warning_source: warningRun ? (warningRun.dry_run ? 'forecast' : 'run') : null,
       warnings: warnings.length,
       warning_deferrals: warnings,
+      skill_warnings: warningRun?.summary?.skill_warnings ?? [],
     };
   }
   return out;

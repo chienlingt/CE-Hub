@@ -113,7 +113,7 @@ export default function RecommendSlotPanel({
           <datalist id={listId}>
             {(items ?? []).map(i => (
               <option key={i.name} value={i.name}>
-                {[i.itemType ?? 'Unclassified', i.requiresInstaller ? 'installer' : null].filter(Boolean).join(' · ')}
+                {[i.itemType ?? 'Unclassified', i.requiresInstaller ? 'skilled driver' : null].filter(Boolean).join(' · ')}
               </option>
             ))}
           </datalist>
@@ -171,7 +171,7 @@ export default function RecommendSlotPanel({
             </Button>
           )}
           <p className="mt-1 text-[11px] text-gray-500">
-            Suggestions are the products on Information &gt; Item; their item types set install time and installer need.
+            Suggestions are the products on Information &gt; Item; their item types set install time and whether a skilled driver is needed.
           </p>
           {itemsError && <p className="mt-1 text-[11px] text-amber-700">{itemsError}</p>}
         </fieldset>
@@ -196,7 +196,7 @@ export default function RecommendSlotPanel({
             {result.job && (
               <p className="mb-2 text-xs text-gray-700">
                 Estimated visit <strong className="font-semibold">{result.job.serviceMinutes} min</strong>
-                {result.job.requiresInstaller ? ' · needs an installer team' : ''}
+                {result.job.requiresInstaller ? ' · needs a skilled driver' : ''}
               </p>
             )}
             {result.options?.length ? (

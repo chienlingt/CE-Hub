@@ -111,10 +111,12 @@ export function validateAssignment({
   }
 
   // --- 5. Crew skill match.
-  const skill = teamCanServe(team, order, { productsById, employeesById });
+  const skill = teamCanServe(team, order, {
+    productsById, employeesById, dateKey: targetSlot.dateKey, session: targetSession, config: cfg,
+  });
   if (!skill.ok) {
-    issues.push(makeIssue(ISSUE.INSTALLER_TEAM_MISSING, {
-      detail: `${order.doNo ?? 'This order'} needs an installer; ${team?.name ?? 'the crew'} has none.`,
+    issues.push(makeIssue(ISSUE.SKILLED_DRIVER_MISSING, {
+      detail: `${order.doNo ?? 'This order'} needs a skilled driver; ${team?.name ?? 'the crew'} has none working.`,
     }));
   }
 
@@ -226,11 +228,11 @@ export function evaluateSlotFeasibility({
     return !result.ok;
   });
 
-  const skillFailures = orders.filter(
-    order => !teamCanServe(team, order, { productsById, employeesById }).ok,
-  );
-
   const slotSession = sessionForStart(slot?.start) ?? undefined;
+  const skillFailures = orders.filter(order => !teamCanServe(team, order, {
+    productsById, employeesById, dateKey: slot?.dateKey, session: slotSession, config: cfg,
+  }).ok);
+
   const truckAvail = truckAvailableOn(truck, slot?.dateKey, cfg, slotSession);
   const teamAvail = teamAvailableOn(team, slot?.dateKey, cfg, slotSession);
   const locked = isSlotLocked(slot, orders);
@@ -259,7 +261,7 @@ export function evaluateSlotFeasibility({
     {
       id: 'skill-match', label: 'Crew skill compatibility', ok: skillFailures.length === 0,
       detail: skillFailures.length
-        ? `${skillFailures.length} order(s) need an installer`
+        ? `${skillFailures.length} order(s) need a skilled driver`
         : 'Crew can serve every order',
     },
     {

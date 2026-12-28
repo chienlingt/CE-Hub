@@ -8,7 +8,7 @@
 // to book" and "address located". Then (slotRecommendSpec.appointmentVerdict):
 //   confirm  every check passes: Odoo hears 'confirmed' with the date and
 //            session (team, truck and route come at the planning run, Stage B)
-//   reject   a real "no" for that session (full, no team/installer/truck, access
+//   reject   a real "no" for that session (full, no team/truck, access
 //            hours, too late...): Odoo hears 'rejected' with the reason and the
 //            salesperson books another session. No admin step.
 //   hold     CE Hub's own data is the problem (address not located, check

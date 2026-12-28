@@ -32,7 +32,7 @@ function CrewLine({ role, person, pinned }) {
  */
 export default function LorryCard({ detail, pinned = false }) {
   if (!detail) return null;
-  const { truck, availability, team, teamState, teamReason, installerCapable, driver, helpers, load, crewChanged, storedTeamNames } = detail;
+  const { truck, availability, team, teamState, teamReason, hasSkilledDriver, driver, helpers, load, crewChanged, storedTeamNames } = detail;
   const volume = truckVolumeCm3(truck);
   const dims = [truck.lengthCm, truck.widthCm, truck.heightCm].every(Boolean)
     ? `${truck.lengthCm} × ${truck.widthCm} × ${truck.heightCm} cm`
@@ -66,7 +66,7 @@ export default function LorryCard({ detail, pinned = false }) {
           <>
             <p className="flex items-baseline justify-between gap-2">
               <span className="font-medium text-gray-900">{team.name}</span>
-              {installerCapable && <span className="text-[11px] text-gray-500">installer-capable</span>}
+              {hasSkilledDriver && <span className="text-[11px] text-gray-500">skilled driver</span>}
             </p>
             {teamState === 'unavailable' && (
               <p className="flex items-center gap-1 font-medium text-amber-700">

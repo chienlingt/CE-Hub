@@ -11,19 +11,19 @@ import { ITEM_REVIEW_CHANGED } from '../../../hooks/usePendingItemReviews';
 
 // Information > Item. One row per product name found on Odoo order lines,
 // assigned to an item type. The type supplies the install time, dismantle time
-// and installer flag the scheduler uses; a product can have its own install or
+// and skilled-driver flag the scheduler uses; a product can have its own install or
 // dismantle time (null = follow the type). Each order's service time is base
 // delivery + install + dismantle (server/services/serviceTime.js).
 //
 // A new product starts unclassified ("Needs review"): the scheduler uses the
 // fallback install time and it earns 0 points. Keyword matches are suggested
-// but nothing is assigned until an admin accepts. Install, dismantle, installer
+// but nothing is assigned until an admin accepts. Install, dismantle, skilled driver
 // and points can be set per product, with or without a type; giving it a type
 // fills in the type's default points if it has none yet. Points changes apply to
 // orders completed from now on; points already earned never change.
 //
 // Odoo type is Odoo's own product type, for reference only: it does not affect the
-// item type, times, installer or points.
+// item type, times, skilled driver or points.
 
 const control = `rounded-md border border-gray-300 bg-white px-2 py-1 text-sm ${FOCUS_RING} disabled:bg-gray-100`;
 const notifyChanged = () => window.dispatchEvent(new Event(ITEM_REVIEW_CHANGED));
@@ -152,14 +152,14 @@ function MinutesInput({ item, field, typeValue, onSave, disabled }) {
   );
 }
 
-// The product's own installer flag. Follows the item type until changed; a
+// Whether the product needs a skilled driver (requires_installer). Follows the item type until changed; a
 // product with no type and no choice yet counts as not needing one.
-function InstallerSelect({ item, onSave, disabled }) {
+function SkilledDriverSelect({ item, onSave, disabled }) {
   const own = item.requires_installer ?? null;
   const shown = own ?? Boolean(item.item_type?.requires_installer);
   return (
     <span className="flex items-center gap-1.5">
-      <select className={control} aria-label={`Installer for ${item.item_name}`} id={`installer-${item.id}`}
+      <select className={control} aria-label={`Skilled driver for ${item.item_name}`} id={`skilled-driver-${item.id}`}
         value={shown ? 'yes' : 'no'} disabled={disabled}
         onChange={e => {
           const flag = e.target.value === 'yes';
@@ -172,7 +172,7 @@ function InstallerSelect({ item, onSave, disabled }) {
         <span className="flex items-center gap-0.5 text-xs text-blue-700">
           custom
           <button type="button" disabled={disabled} onClick={() => onSave(item, null)}
-            aria-label={`Use the item type's installer setting for ${item.item_name}`}
+            aria-label={`Use the item type's skilled driver setting for ${item.item_name}`}
             title="Use the item type's setting"
             className={`rounded px-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800 ${FOCUS_RING}`}>↺</button>
         </span>
@@ -255,9 +255,9 @@ export default function ItemPoints() {
     () => updateItem(item.id, { [field]: value }),
     `${field === 'install_minutes' ? 'Install' : 'Dismantle'} time ${value === null ? 'now follows the item type' : 'saved'} for "${item.item_name}".`,
   );
-  const saveInstaller = (item, value) => run(
+  const saveSkilledDriver = (item, value) => run(
     () => updateItem(item.id, { requires_installer: value }),
-    `Installer ${value === null ? 'now follows the item type' : 'saved'} for "${item.item_name}".`,
+    `Skilled driver ${value === null ? 'now follows the item type' : 'saved'} for "${item.item_name}".`,
   );
   const accept = item => run(() => acceptItemSuggestions([item.id]), `"${item.item_name}" classified as ${item.suggested_item_type.name}.`);
   const acceptAll = () => run(() => acceptItemSuggestions(), r => `${r.accepted} product${r.accepted === 1 ? '' : 's'} classified.`);
@@ -299,7 +299,7 @@ export default function ItemPoints() {
               <th scope="col" className="px-4 py-2">Item type</th>
               <th scope="col" className="border-l border-gray-200 px-4 py-2">Install</th>
               <th scope="col" className="px-4 py-2">Dismantle</th>
-              <th scope="col" className="px-4 py-2">Installer</th>
+              <th scope="col" className="px-4 py-2">Skilled driver</th>
               <th scope="col" className="border-l border-gray-200 px-4 py-2">Points / item</th>
             </tr>
           </thead>
@@ -340,7 +340,7 @@ export default function ItemPoints() {
                   <td className="px-4 py-2 tabular-nums">
                     <MinutesInput item={item} field="dismantle_minutes" typeValue={type?.dismantle_minutes ?? null} onSave={saveMinutes} disabled={disabled} />
                   </td>
-                  <td className="px-4 py-2"><InstallerSelect item={item} onSave={saveInstaller} disabled={disabled} /></td>
+                  <td className="px-4 py-2"><SkilledDriverSelect item={item} onSave={saveSkilledDriver} disabled={disabled} /></td>
                   <td className="border-l border-gray-100 px-4 py-2 tabular-nums">
                     <PointsInput item={item} onSave={savePoints} disabled={disabled} />
                   </td>
@@ -352,7 +352,7 @@ export default function ItemPoints() {
       </div>
       {/* <p className="border-t border-gray-200 px-4 py-3 text-xs text-gray-500">
         Install and Dismantle follow the item type until you change them on a product (marked custom; ↺ goes back to the type).
-        Installer comes from the item type. A blank install time means the scheduler uses the fallback install time. Dismantle
+        Skilled driver follows the item type. A blank install time means the scheduler uses the fallback install time. Dismantle
         counts only when the order asks for it. Giving a product a type fills in the type's default points if it has none yet.
         Points changes apply to orders completed from now on.
       </p> */}

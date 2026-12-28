@@ -82,7 +82,7 @@ export default function DayBar({
                 onClick={() => onDate(w.dateKey)}
                 aria-current={current ? 'date' : undefined}
                 aria-label={`${w.count} warning${w.count === 1 ? '' : 's'} on ${day}. Show that day`}
-                title={w.source === 'forecast' ? 'Advance check: may not fit' : 'Not placed by the planning run'}
+                title={w.source === 'forecast' ? 'Advance check: may not fit, or no skilled driver' : 'Not placed by the planning run, or no skilled driver'}
                 className={[
                   'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums', FOCUS_RING,
                   current ? 'border-amber-500 bg-amber-100 text-amber-900' : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',

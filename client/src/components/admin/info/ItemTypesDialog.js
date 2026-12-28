@@ -6,7 +6,7 @@ import { badgeClass, FOCUS_RING } from '../../common/tokens';
 import { createItemType, updateItemType } from '../../../services/performanceApi';
 
 // Manage item types, opened from Information > Item. A type's install time,
-// dismantle time and installer flag apply to every product assigned to it;
+// dismantle time and skilled-driver flag apply to every product assigned to it;
 // its default points fill in a product's points when it is given the type.
 // Types are deactivated, never deleted: an inactive type disappears from the
 // picker and from suggestions, and products already assigned keep it.
@@ -87,7 +87,7 @@ function TypeForm({ editing, onDone, onCancel }) {
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input id="item-type-installer" type="checkbox" checked={form.requires_installer}
             onChange={e => set('requires_installer', e.target.checked)} className={FOCUS_RING} />
-          Installer required
+          Needs a skilled driver (large items)
         </label>
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -166,7 +166,7 @@ export default function ItemTypesDialog({ show, onClose, itemTypes = [], onChang
               <th scope="col" className="px-3 py-2">Item type</th>
               <th scope="col" className="px-3 py-2">Install</th>
               <th scope="col" className="px-3 py-2">Dismantle</th>
-              <th scope="col" className="px-3 py-2">Installer</th>
+              <th scope="col" className="px-3 py-2">Skilled driver</th>
               <th scope="col" className="px-3 py-2">Default points</th>
               <th scope="col" className="px-3 py-2">Keywords</th>
               <th scope="col" className="px-3 py-2">Products</th>

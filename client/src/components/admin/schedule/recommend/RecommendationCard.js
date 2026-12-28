@@ -12,6 +12,7 @@ export default function RecommendationCard({ option, rank, onShowOnBoard }) {
           <p className="text-xs font-medium text-gray-500">Option {rank}</p>
           <p className="text-sm font-semibold text-gray-900">{option.label}</p>
           {option.reason && <p className="mt-0.5 text-xs text-gray-600">{option.reason}</p>}
+          {option.warning && <p className="mt-0.5 text-xs font-medium text-amber-700">{option.warning}</p>}
         </div>
         <Button variant="secondary" size="sm" icon={CalendarCheck} onClick={() => onShowOnBoard(option)}>
           Show on Board

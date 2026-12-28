@@ -127,7 +127,8 @@ router.post('/plan/forecast', requireReviewAdmin, async (req, res) => {
  * GET /api/scheduler/plan/status?from=YYYY-MM-DD&to=YYYY-MM-DD (at most 62 days)
  * Per date: the latest committed planning run and the DOs it deferred, with
  * reason and suggestion, plus the date's warnings: from D+2 on, the advance
- * check's leftovers; up to D+1, the committed run's. Read-only, so view-only
+ * check's leftovers; up to D+1, the committed run's (plus skill_warnings: DOs
+ * planned on a team without the skilled driver they need). Read-only, so view-only
  * Board users get it too.
  */
 router.get('/plan/status', async (req, res) => {

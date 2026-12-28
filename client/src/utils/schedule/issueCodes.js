@@ -23,7 +23,7 @@ export const ISSUE = {
   TRUCK_OFF_DAY:           'TRUCK_OFF_DAY',
   TEAM_UNASSIGNED:         'TEAM_UNASSIGNED',
   TEAM_UNAVAILABLE:        'TEAM_UNAVAILABLE',
-  INSTALLER_TEAM_MISSING:  'INSTALLER_TEAM_MISSING',
+  SKILLED_DRIVER_MISSING:  'SKILLED_DRIVER_MISSING',
   ACCESS_WINDOW_MISS:      'ACCESS_WINDOW_MISS',
   PERMIT_REQUIRED:         'PERMIT_REQUIRED',
   SERVICE_TIME_OVERFLOW:   'SERVICE_TIME_OVERFLOW',
@@ -87,10 +87,10 @@ const DEFINITIONS = {
     detail: 'The assigned team is marked unavailable.',
     severity: 'blocking', tone: 'red', constraint: 'Team availability',
   },
-  [ISSUE.INSTALLER_TEAM_MISSING]: {
-    label: 'No installer in crew',
-    detail: 'This order needs a trained installer and the crew has none.',
-    severity: 'blocking', tone: 'purple', constraint: 'Crew skill match',
+  [ISSUE.SKILLED_DRIVER_MISSING]: {
+    label: 'No skilled driver',
+    detail: 'This order needs a skilled driver and the crew has none working.',
+    severity: 'warning', tone: 'purple', constraint: 'Crew skill match',
   },
   [ISSUE.ACCESS_WINDOW_MISS]: {
     label: 'Outside access hours',

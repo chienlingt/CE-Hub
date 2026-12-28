@@ -11,7 +11,7 @@
 
 import { evaluateSlotCapacity, evaluateWindowDoCap, orderVolumeCm3, truckVolumeCm3 } from './capacityRules';
 import { evaluateAccessWindow, projectStopTimes } from './accessWindowRules';
-import { teamHasInstaller } from './skillRules';
+import { teamHasSkilledDriver } from './skillRules';
 import { truckAvailableOn, teamAvailableOn } from './availabilityRules';
 import { isSlotLocked } from './lockRules';
 import { isActiveStatus } from './orderStatus';
@@ -120,8 +120,8 @@ export function evaluateCandidates({
         if (!truckAvailableOn(truck, dateKey, cfg).available) issues.push(makeIssue(ISSUE.TRUCK_OFF_DAY));
         if (!team) issues.push(makeIssue(ISSUE.TEAM_UNASSIGNED));
         else if (!teamAvailableOn(team, dateKey, cfg).available) issues.push(makeIssue(ISSUE.TEAM_UNAVAILABLE));
-        else if (input.installation && !teamHasInstaller(team, employeesById)) {
-          issues.push(makeIssue(ISSUE.INSTALLER_TEAM_MISSING));
+        else if (input.installation && !teamHasSkilledDriver(team, employeesById, { dateKey, config: cfg })) {
+          issues.push(makeIssue(ISSUE.SKILLED_DRIVER_MISSING));
         }
 
         const probe = { id: PROBE_ID, status: 'Pending', buildingId: building?.id ?? null, items: [] };
@@ -189,9 +189,12 @@ const reasonFor = (c) => {
   return parts.join(' · ');
 };
 
-/** Best candidate first: earliest date, then same building/zone, then emptiest window. */
+const lacksSkilled = c => c.warnings.some(w => w.code === ISSUE.SKILLED_DRIVER_MISSING);
+
+/** Best candidate first: earliest date, then a skilled driver if one is needed, then same building/zone, then emptiest window. */
 const byPreference = (a, b) => (
   a.dateKey.localeCompare(b.dateKey)
+  || (lacksSkilled(a) - lacksSkilled(b))
   || (b.sameBuilding - a.sameBuilding)
   || (b.sameZone - a.sameZone)
   || (a.fill - b.fill)
@@ -239,6 +242,7 @@ export function recommendSlots({
     truckId: c.truckId,
     label: `${dayLabel(c.dateKey)} · ${c.windowLabel}`,
     reason: reasonFor(c),
+    warning: lacksSkilled(c) ? 'No skilled driver free' : null,
   }));
 
   const reasons = Object.entries(blocked)

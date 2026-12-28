@@ -521,9 +521,6 @@ async function main() {
   await truncateAll();
 
   // ── Roles ───────────────────────────────────────────────────────────────
-  // Role NAMES are load-bearing, not cosmetic: scheduler.js:516 infers crew
-  // capability by substring ('delivery' for a delivery crew, 'installation' for
-  // an installer), and utils/schedule/skillRules.js mirrors that on the client.
   const roleAdmin = await prisma.roles.create({
     data: { name: 'Admin', permissions: ['dashboard', 'cases', 'delivery', 'scanning', 'driver'] },
   });
@@ -583,6 +580,7 @@ async function main() {
         email: `assistant${i + 1}@demo.tbm.local`, contact_number: `01220000${String(i + 1).padStart(2, '0')}`,
         password: pwd, role_id: roleAssistant.id,
         outlet_id: i % 2 === 0 ? outletKL.id : outletPJ.id, active_flag: true,
+        skilled_flag: i % 2 === 0,   // assistant of Team A, C, E, G or I
       },
     }));
   }
@@ -652,10 +650,8 @@ async function main() {
   console.log(`[seedSchedulerDemo] ${trucks.length} trucks created (${threeTon} x 3-ton, ${trucks.length - threeTon} x 1-ton), ${trucks.length} truck_zones`);
 
   // ── Teams and crews ─────────────────────────────────────────────────────
-  // Ten crews, but only A/C/E/G/I carry an installation technician. That split is
-  // the point: the installer-skill check is inferred from role name, so the UI
-  // needs both an installer-capable crew and an installer-less one to be able
-  // to show its "No installer in crew" conflict at all.
+  // Ten crews, but only A/C/E/G/I have a skilled assistant (skilled_flag), so the
+  // UI has crews with and without one to show its "No skilled driver" warning.
   const TEAM_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
   const teams = [];
   const assignmentRows = [];

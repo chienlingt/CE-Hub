@@ -40,6 +40,7 @@ function computeServiceMinutes(lines = [], settings = {}) {
   const fallback = Number(settings.fallback_install_minutes) || 0;
   let installMinutes = 0;
   let dismantleMinutes = 0;
+  // "Skilled driver: Required" on Information > Item (the column kept its old name).
   let requiresInstaller = false;
   const breakdown = [];
 

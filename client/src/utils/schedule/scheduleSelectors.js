@@ -7,7 +7,7 @@ import { evaluateSlotCapacity, evaluateWindowDoCap, isCappedWindow } from './cap
 import { validateAssignment } from './validateAssignment';
 import { projectStopTimes } from './accessWindowRules';
 import { isSlotLocked, slotLifecycle, lockReason } from './lockRules';
-import { teamCapabilitySummary } from './skillRules';
+import { teamCapabilitySummary, teamHasSkilledDriver } from './skillRules';
 import { truckAvailableOn, teamAvailableOn, teamShortStaffOn, staffOutLabel } from './availabilityRules';
 import { sessionForStart } from '../fleet/fleetRules';
 import { issueLabel, ISSUE, makeIssue } from './issueCodes';
@@ -608,7 +608,7 @@ export function selectLorryDetail(state, truckId, dateKey, cache = {}) {
     team,
     teamState: row?.teamState ?? 'none',
     teamReason: row?.teamReason ?? null,
-    installerCapable: team ? teamCapabilitySummary(team, employees).hasInstaller : false,
+    hasSkilledDriver: teamHasSkilledDriver(team, employees, { dateKey, config: cfg }),
     driver: withOut(driver),
     helpers: helperIds.map(id => employees[id]).filter(Boolean).map(withOut),
     crewChanged: row?.crewChanged ?? false,
@@ -691,24 +691,65 @@ export function selectDeferrals(state) {
 }
 
 /**
+ * DOs planned for dateKey on a team without the skilled driver they need. After
+ * a real run, a line clears once the DO leaves that trip or its team has a
+ * skilled driver working (moved lorry, crew changed); the advance check's lines
+ * stay, as it places nothing.
+ */
+function openSkillWarnings(state, dateKey) {
+  const s = state.planStatus?.[dateKey];
+  const list = s?.skillWarnings ?? [];
+  if (!list.length || s.warningSource !== 'run') return list;
+  const teamByTruckId = selectTeamByTruckId(state);
+  return list.filter((w) => {
+    const order = state.entities.orders.byId[w.orderId];
+    if (!order) return true;
+    const slotId = effectiveSlotId(state, w.orderId);
+    if (!slotId || isTerminalStatus(order.status)) return false;
+    const slot = state.entities.slots.byId[slotId];
+    if (!slot) return true;   // a week that is not loaded
+    const { team } = slotCrew(state, slot, teamByTruckId);
+    return !teamHasSkilledDriver(team, state.entities.employees.byId, {
+      dateKey: slot.dateKey, session: sessionForStart(slot.start) ?? undefined, config: withDefaults(state.config),
+    });
+  });
+}
+
+/**
  * Dates from `fromDateKey` on with warnings (advance check from D+2, the real
  * run up to D+1), soonest first: the Board's date chips.
  * @returns {{dateKey: string, count: number, source: 'forecast'|'run'}[]}
  */
 export function selectWarningDates(state, fromDateKey) {
   return Object.entries(state.planStatus ?? {})
-    .filter(([dateKey, s]) => dateKey >= fromDateKey && s?.warnings > 0)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dateKey, s]) => ({ dateKey, count: s.warnings, source: s.warningSource }));
+    .filter(([dateKey]) => dateKey >= fromDateKey)
+    .map(([dateKey, s]) => ({
+      dateKey, count: (s?.warnings ?? 0) + openSkillWarnings(state, dateKey).length, source: s?.warningSource,
+    }))
+    .filter(w => w.count > 0)
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 }
 
 /**
  * The open date's warnings for the banner, one line per DO, or null.
- * Lines whose DO is no longer loaded still show (by order id).
+ * Lines whose DO is no longer loaded still show (by order id). `skillItems` are
+ * DOs that were planned, but on a team without the skilled driver they need.
  */
 export function selectDateWarnings(state, dateKey) {
   const s = state.planStatus?.[dateKey];
-  if (!s?.warnings) return null;
+  const skill = openSkillWarnings(state, dateKey);
+  if (!s?.warnings && !skill.length) return null;
+  const skillItems = skill.map((w) => {
+    const order = state.entities.orders.byId[w.orderId];
+    return {
+      orderId: w.orderId,
+      doNo: order?.doNo ?? w.ref ?? w.orderId.slice(0, 8),
+      loaded: Boolean(order),
+      window: w.windowId ? windowLabel(w.windowId) : null,
+      text: w.teamName ? `Planned on ${w.teamName}` : 'No skilled driver',
+      detail: null,
+    };
+  });
   const items = (s.warningList ?? []).map((w) => {
     const order = state.entities.orders.byId[w.orderId];
     return {
@@ -720,7 +761,7 @@ export function selectDateWarnings(state, dateKey) {
       detail: w.detail,
     };
   });
-  return { source: s.warningSource, count: s.warnings, items };
+  return { source: s.warningSource, count: s.warnings ?? 0, items, skillItems };
 }
 
 /** "Plan" line text for a deferral: reason, then the suggested session if any. */

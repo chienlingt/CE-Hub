@@ -46,6 +46,8 @@ model employees {
   expo_push_token                       String?
   /// Weekly off day(s), e.g. "Wednesday" or "Saturday, Sunday". Replaces trucks.off_day.
   off_day                               String?                     @db.VarChar(255)
+  /// Can handle large items; the planner prefers their team for products that need it (crewSpec.js).
+  skilled_flag                          Boolean                     @default(false)
   teamAssignments                       employee_team_assignments[]
   role                                  roles?                      @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   outlets                               outlets?                    @relation(fields: [outlet_id], references: [id], onUpdate: NoAction, map: "fk_employees_outlet")

@@ -17,10 +17,10 @@ import { StatusBadge, TeamBadge } from "../../common/Badge";
 import Modal from "../../common/Modal";
 import { WEEKDAYS, WEEK_ORDER, offDayIndexes, offDayValue } from "../../../utils/fleet/fleetRules";
 
-const TABLE_KEYS = ["name", "email", "contact_number", "roleName", "team", "off_day", "active_flag"];
-const FORM_KEYS = ["name", "email", "contact_number", "role", "team", "off_day", "active_flag", "password"];
+const TABLE_KEYS = ["name", "email", "contact_number", "roleName", "team", "skilled_flag", "off_day", "active_flag"];
+const FORM_KEYS = ["name", "email", "contact_number", "role", "team", "skilled_flag", "off_day", "active_flag", "password"];
 // Optional fields: no required marker in the form.
-const OPTIONAL_KEYS = ["team", "off_day"];
+const OPTIONAL_KEYS = ["team", "skilled_flag", "off_day"];
 
 const FIELD_LABELS = {
     name: "Full Name",
@@ -29,6 +29,7 @@ const FIELD_LABELS = {
     roleName: "Role",
     team: "Team",
     contact_number: "Contact Number",
+    skilled_flag: "Skilled",
     off_day: "Weekly Off Day",
     active_flag: "Status",
     password: "Password",
@@ -42,6 +43,7 @@ const FIELD_GUIDANCE = {
     email: "A valid email address where the employee can be reached.",
     contact_number: "Malaysian phone number format (e.g., 0123456789).",
     role: "Select the employee's role.",
+    skilled_flag: "Can handle large items, e.g. a 100-inch TV. The planner prefers this person's team, as driver or assistant, for products that need a skilled driver.",
     off_day: "Days this person does not work each week. A delivery team is off the road on its driver's off day; an assistant's off day leaves the team short-staffed.",
     password: "Password must be at least 6 characters. Leave blank on edit to keep it unchanged.",
     company_name: "The name of the installer's company.",
@@ -208,6 +210,7 @@ export default function EmployeeInfo() {
                     name: emp.name,
                     email: emp.email,
                     contact_number: emp.contact_number,
+                    skilled_flag: Boolean(emp.skilled_flag),
                     off_day: emp.off_day ?? null,
                     active_flag: emp.active_flag,
                     role: roleId,
@@ -238,6 +241,7 @@ export default function EmployeeInfo() {
             role: rolesList[0]?.id || "",
             contact_number: "",
             team: "",
+            skilled_flag: false,
             off_day: null,
             active_flag: true,
             password: "",
@@ -299,7 +303,7 @@ export default function EmployeeInfo() {
         const { name, value } = e.target;
         let val = value;
 
-        if (name === "active_flag") {
+        if (name === "active_flag" || name === "skilled_flag") {
             val = value === "true";
         }
 
@@ -364,6 +368,7 @@ export default function EmployeeInfo() {
                 role_id: modalData.role,
                 email: modalData.email,
                 contact_number: modalData.contact_number,
+                skilled_flag: Boolean(modalData.skilled_flag),
                 off_day: modalData.off_day ?? null,
                 active_flag: modalData.active_flag
             };
@@ -497,6 +502,21 @@ export default function EmployeeInfo() {
                 >
                     <option value="true">Active</option>
                     <option value="false">Inactive</option>
+                </select>
+            );
+        }
+
+        if (k === "skilled_flag") {
+            return (
+                <select
+                    name="skilled_flag"
+                    aria-label="Skilled"
+                    value={val ? "true" : "false"}
+                    onChange={onChange}
+                    className="border border-gray-300 p-2 rounded-md w-full text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                    <option value="false">No</option>
+                    <option value="true">Yes</option>
                 </select>
             );
         }
@@ -778,6 +798,8 @@ export default function EmployeeInfo() {
                                                 </div>
                                             ) : k === "roleName" ? (
                                                 <span>{emp.roleName || emp.role || "—"}</span>
+                                            ) : k === "skilled_flag" ? (
+                                                <span>{emp.skilled_flag ? "Yes" : "No"}</span>
                                             ) : k === "off_day" ? (
                                                 <span>{emp.off_day ? offDayValue(offDayIndexes(emp.off_day)) : "—"}</span>
                                             ) : (

@@ -13,11 +13,12 @@
 //   access         building access hours leave room for the visit
 //   do_cap         booked DOs < max_dos_per_slot
 //   team           a delivery team is free (B.4 block-offs, driver on leave)
-//   installer      a free delivery team has an installer, when an item needs one
 //   truck          a truck is free (B.4 block-offs)
 //   truck_load     booked volume + this DO fits the free trucks (when known)
 //   visit_length   the visit fits the session (plus grace)
 //   service_time   booked work + this visit fits the free delivery teams' hours
+// Warning only (never rules a session out, only ranks it lower that day):
+//   skilled_driver no free delivery team has a skilled driver, when an item needs one
 // Then ranking: earliest date, most nearby DOs (road km <= nearby_km), most room.
 
 const { APPOINTMENT_SESSIONS, sessionForWindow } = require('./odooAppointmentSessions');
@@ -39,7 +40,7 @@ const CHECK = {
   ACCESS: 'access',
   DO_CAP: 'do_cap',
   TEAM: 'team',
-  INSTALLER: 'installer',
+  SKILLED_DRIVER: 'skilled_driver',
   TRUCK: 'truck',
   TRUCK_LOAD: 'truck_load',
   VISIT_LENGTH: 'visit_length',
@@ -54,7 +55,7 @@ const CHECK_LABELS = {
   [CHECK.ACCESS]: 'Building access hours do not fit',
   [CHECK.DO_CAP]: 'Session is full',
   [CHECK.TEAM]: 'No delivery team free',
-  [CHECK.INSTALLER]: 'No free team has an installer',
+  [CHECK.SKILLED_DRIVER]: 'No skilled driver free',
   [CHECK.TRUCK]: 'No truck free',
   [CHECK.TRUCK_LOAD]: 'Not enough truck space',
   [CHECK.VISIT_LENGTH]: 'Visit is longer than the session',
@@ -254,7 +255,7 @@ function accessFits(building, session, minutes) {
  * @param {{service_minutes:number, requires_installer:boolean, volume_cm3:number|null}} args.job
  * @param {object|null} args.building matched buildings row
  * @param {Array<{id, tone, volume_cm3}>} args.trucks
- * @param {Array} args.teams          crewService.loadCrews() shape (kind, available_flag, truck, members with role_name)
+ * @param {Array} args.teams          crewService.loadCrews() shape (kind, available_flag, truck, members with skilled)
  * @param {Array} args.blockoffs      resource_blockoffs rows
  * @param {Array<{order_id, date, session, service_minutes, volume_cm3}>} args.bookings  open DOs
  * @param {Set<string>} [args.closedSessions] 'date|session' keys whose slots are all closed
@@ -302,18 +303,18 @@ function evaluateWindows({
       else pass(CHECK.DO_CAP, `${booked.length} of ${cap} DOs booked`);
 
       // 4-6. Teams and trucks free in this session (B.4).
-      // Crews per crewSpec: a delivery team with its own unblocked truck; an
-      // installation needs one with an installer member who is not on leave.
+      // Crews per crewSpec: a delivery team with its own unblocked truck.
       const freeTrucks = trucks.filter(t => !truckBlock(t, date, session, blockoffs));
       const deliveryTeams = crewsForSession(teams, date, session, blockoffs);
-      const installerCrews = deliveryTeams.filter(t => t.has_installer);
+      const skilledTeams = deliveryTeams.filter(t => t.has_skilled);
 
       if (deliveryTeams.length) pass(CHECK.TEAM, `${deliveryTeams.length} free`);
       else fail(CHECK.TEAM, 'Every delivery team is blocked off or has no free truck');
 
-      if (job.requires_installer) {
-        if (installerCrews.length) pass(CHECK.INSTALLER, `${installerCrews.length} free with an installer`);
-        else fail(CHECK.INSTALLER, 'No free delivery team has an installer');
+      // A warning only: any team can still take the DO.
+      if (job.requires_installer && deliveryTeams.length) {
+        if (skilledTeams.length) pass(CHECK.SKILLED_DRIVER, `${skilledTeams.length} free with a skilled driver`);
+        else checks[CHECK.SKILLED_DRIVER] = { ok: true, warning: true, detail: 'No free delivery team has a skilled driver' };
       }
 
       if (freeTrucks.length) pass(CHECK.TRUCK, `${freeTrucks.length} free`);
@@ -356,6 +357,7 @@ function evaluateWindows({
       }
 
       const failed = Object.entries(checks).filter(([, c]) => !c.ok).map(([code]) => code);
+      const warnings = Object.entries(checks).filter(([, c]) => c.warning).map(([code]) => code);
       windows.push({
         date,
         session,
@@ -364,6 +366,7 @@ function evaluateWindows({
         end: APPOINTMENT_SESSIONS[session][1],
         feasible: failed.length === 0,
         failed,
+        warnings,
         booked: booked.length,
         cap,
         nearby,
@@ -377,9 +380,10 @@ function evaluateWindows({
 
 // ------------------------------------------------------------------ ranking
 
-/** Earliest date first; within a date, most nearby DOs, then most room. */
+/** Earliest date first; within a date, no warnings, most nearby DOs, then most room. */
 const byPreference = (a, b) => (
   a.date.localeCompare(b.date)
+  || (a.warnings.length - b.warnings.length)
   || (b.nearby - a.nearby)
   || (a.booked / a.cap - b.booked / b.cap)
   || SESSIONS.indexOf(a.session) - SESSIONS.indexOf(b.session)
@@ -413,6 +417,7 @@ function pickOptions(windows, { limit = MAX_OPTIONS, nearbyKm = 10 } = {}) {
     session: w.session,
     label: `${dayLabel(w.date)} · ${w.label} (${w.start}–${w.end})`,
     reason: reasonFor(w, nearbyKm),
+    warning: w.warnings.map(code => CHECK_LABELS[code]).join('; ') || null,
     nearby: w.nearby,
     booked: w.booked,
     cap: w.cap,

@@ -83,6 +83,8 @@ export function normalizeEmployee(raw) {
     phone: str(first(raw?.contact_number, raw?.phone)),
     // Weekly off day(s), e.g. "Wednesday" or "Saturday, Sunday".
     offDay: str(first(raw?.off_day, raw?.offDay)),
+    // Can handle large items (Information > Employee).
+    skilled: bool(first(raw?.skilled_flag, raw?.skilled), false),
   };
 }
 
@@ -181,12 +183,21 @@ export function normalizeProduct(raw) {
   };
 }
 
-export function normalizeOrderItem(raw) {
+/** Product name as the server keys item_point_rates (serviceTime.itemKey). */
+const itemKey = name => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 255);
+
+/** [{ name, requires_installer }] from Information > Item -> name key -> needs a skilled driver. */
+const skilledByItemKey = (rules = []) => new Map(rules.map(r => [itemKey(r?.name), Boolean(r?.requires_installer)]));
+
+export function normalizeOrderItem(raw, skilledItems = new Map()) {
+  const name = str(first(raw?.products?.product_name, raw?.odoo_product_name, raw?.product_name, raw?.name));
   return {
     id: str(first(raw?.id, raw?.order_product_id)),
     productId: str(first(raw?.product_id, raw?.ProductID, raw?.productId)),
     // Odoo lines can arrive without a linked product; keep the line's own name.
-    name: str(first(raw?.products?.product_name, raw?.odoo_product_name, raw?.product_name, raw?.name)),
+    name,
+    // Information > Item's setting for this product; null when it is not listed there.
+    skilledRequired: skilledItems.get(itemKey(name)) ?? null,
     quantity: num(first(raw?.quantity, raw?.Quantity)) ?? 1,
     serviceType: str(first(raw?.service_type, raw?.ServiceType, raw?.serviceType)),
     dismantleRequired: bool(first(raw?.dismantle_required, raw?.dismantleRequired), false),
@@ -200,10 +211,10 @@ export function normalizeOrderItem(raw) {
   };
 }
 
-export function normalizeOrder(raw, itemsByOrderId = {}) {
+export function normalizeOrder(raw, itemsByOrderId = {}, skilledItems = undefined) {
   const id = str(first(raw?.id, raw?.OrderID, raw?.order_id));
   const embedded = Array.isArray(raw?.order_products) ? raw.order_products : null;
-  const items = (embedded ?? itemsByOrderId[id] ?? []).map(normalizeOrderItem);
+  const items = (embedded ?? itemsByOrderId[id] ?? []).map(item => normalizeOrderItem(item, skilledItems));
 
   return {
     id,
@@ -289,8 +300,10 @@ export function normalizeSnapshot(raw = {}) {
   const assignments = raw.employeeTeamAssignments ?? raw.assignments ?? [];
   const itemsByOrderId = groupItems(raw.orderProducts ?? raw.order_products ?? []);
 
+  const skilledItems = skilledByItemKey(raw.itemRules);
+
   const slots = (raw.slots ?? raw.timeSlots ?? []).map(normalizeSlot).filter(s => s.id);
-  const orders = (raw.orders ?? []).map(o => normalizeOrder(o, itemsByOrderId)).filter(o => o.id);
+  const orders = (raw.orders ?? []).map(o => normalizeOrder(o, itemsByOrderId, skilledItems)).filter(o => o.id);
   const trucks = (raw.trucks ?? []).map(normalizeTruck).filter(t => t.id);
   const employees = (raw.employees ?? []).map(normalizeEmployee).filter(e => e.id);
   const employeesById = byId(employees);

@@ -12,13 +12,15 @@
 // squeezed into a trip that breaks a hard rule.
 //
 // A trip fits when:
-//   installer  any DO needs one -> the team has an installer (crewSpec)
 //   space      known volumes <= the truck's volume (unknown sizes are not counted)
 //   time       service + estimated travel + (buffer + grace) per stop <= session
 //              Grace is a gap after every stop, as B.2 applies it
 //              (intelligentRouteOptimizationService: readyForNextStop = end + grace,
 //              late if that passes the session end), so a trip B.1 builds is one
 //              B.2 can sequence.
+// A DO that needs a skilled driver goes to a skilled team (crewSpec) when one
+// has room. That is a preference: otherwise any team takes it and skillWarnings
+// lists it for the admin.
 // Travel here is an estimate (straight line x 1.4 at 30 km/h, warehouse then
 // nearest stop). B.2 sequences the real route after commit and can push back.
 
@@ -35,7 +37,6 @@ const REASON = {
   ACCESS_HOURS: 'ACCESS_HOURS',
   VISIT_TOO_LONG: 'VISIT_TOO_LONG',
   NO_TEAM_FREE: 'NO_TEAM_FREE',
-  NO_INSTALLER_TEAM: 'NO_INSTALLER_TEAM',
   TRUCK_TOO_SMALL: 'TRUCK_TOO_SMALL',
   TEAMS_FULL: 'TEAMS_FULL',
   ROUTE_INFEASIBLE: 'ROUTE_INFEASIBLE',
@@ -47,6 +48,7 @@ const REASON_LABELS = {
   ACCESS_HOURS: 'Building access hours do not fit this session',
   VISIT_TOO_LONG: 'Visit plus travel is longer than the session',
   NO_TEAM_FREE: 'No delivery team free in this session',
+  // No longer given since 2026-12-28 (a skilled driver is only a preference); older runs still have it.
   NO_INSTALLER_TEAM: 'No free team has an installer',
   TRUCK_TOO_SMALL: 'Too large for any free truck',
   TEAMS_FULL: 'Every suitable team is full for this session',
@@ -137,8 +139,6 @@ const tripOrders = trip => [...trip.fixed, ...trip.orders];
  */
 function tripFits(trip, adding, ctx) {
   const all = [...tripOrders(trip), ...adding];
-  if (all.some(o => o.requires_installer) && !trip.crew.has_installer) return { ok: false, reason: REASON.NO_INSTALLER_TEAM };
-
   const truckCm3 = trip.crew.truck?.volume_cm3;
   const volume = all.reduce((s, o) => s + (Number.isFinite(o.volume_cm3) ? o.volume_cm3 : 0), 0);
   if (Number.isFinite(truckCm3) && truckCm3 > 0 && volume > truckCm3) {
@@ -153,10 +153,10 @@ function tripFits(trip, adding, ctx) {
   return { ok: true, minutes, travel, volume };
 }
 
-/** Teams to try for new trips: installer crews only when needed, else non-installer first, then smallest truck. */
-function crewPreference(needsInstaller) {
+/** Teams to try for new trips: skilled first when needed, else skilled last (kept free), then smallest truck. */
+function crewPreference(needsSkilled) {
   return (a, b) => {
-    if (!needsInstaller && a.has_installer !== b.has_installer) return a.has_installer ? 1 : -1;
+    if (Boolean(a.has_skilled) !== Boolean(b.has_skilled)) return Boolean(a.has_skilled) === Boolean(needsSkilled) ? -1 : 1;
     const va = a.truck?.volume_cm3 ?? Infinity;
     const vb = b.truck?.volume_cm3 ?? Infinity;
     return va - vb || String(a.id).localeCompare(String(b.id));
@@ -166,9 +166,7 @@ function crewPreference(needsInstaller) {
 /** Why `order` cannot go anywhere, judged against every crew on its own. */
 function leftoverReason(order, crews, ctx) {
   if (!crews.length) return REASON.NO_TEAM_FREE;
-  if (order.requires_installer && !crews.some(c => c.has_installer)) return REASON.NO_INSTALLER_TEAM;
-  const eligible = order.requires_installer ? crews.filter(c => c.has_installer) : crews;
-  const alone = eligible.map(c => tripFits(newTrip(c), [order], ctx));
+  const alone = crews.map(c => tripFits(newTrip(c), [order], ctx));
   if (alone.every(r => r.reason === REASON.TRUCK_TOO_SMALL)) return REASON.TRUCK_TOO_SMALL;
   // Does not fit even an empty trip: the visit plus the drive is longer than the session.
   if (alone.every(r => !r.ok)) return REASON.VISIT_TOO_LONG;
@@ -181,7 +179,7 @@ function leftoverReason(order, crews, ctx) {
  * @param {string} args.session                morning | afternoon | evening
  * @param {Array}  args.orders                 [{ id, service_minutes, requires_installer, volume_cm3, coords, access_start, access_end }]
  * @param {Array<string[]>} [args.groups]      B.2 nearby groups (order ids); missing ids become singletons
- * @param {Array}  args.crews                  crewsForSession() output (with truck.volume_cm3, has_installer)
+ * @param {Array}  args.crews                  crewsForSession() output (with truck.volume_cm3, has_skilled)
  * @param {Record<string, Array>} [args.fixed] crew id -> approved DOs already on its trip (same shape as orders)
  * @param {{lat, lon}} [args.warehouse]
  * @param {{graceMinutes?, bufferMinutes?}} [args.settings]
@@ -213,7 +211,7 @@ function packSession({ session, orders = [], groups = [], crews = [], fixed = {}
   }
   for (const o of ok) if (!seen.has(o.id)) grouped.push([o]);
 
-  // Scarce first: groups needing an installer, then bigger groups, then longer work.
+  // Scarce first: groups needing a skilled driver, then bigger groups, then longer work.
   const work = g => g.reduce((s, o) => s + o.service_minutes, 0);
   grouped.sort((a, b) => (Number(b.some(o => o.requires_installer)) - Number(a.some(o => o.requires_installer)))
     || (b.length - a.length) || (work(b) - work(a)));
@@ -227,17 +225,19 @@ function packSession({ session, orders = [], groups = [], crews = [], fixed = {}
   }
   const usedCrew = () => new Set(trips.map(t => t.crew.id));
 
-  const place = (adding) => {
-    const needsInstaller = adding.some(o => o.requires_installer);
+  const place = (adding, { skilledOnly = false } = {}) => {
+    const needsSkilled = adding.some(o => o.requires_installer);
+    const allowed = c => !skilledOnly || c.has_skilled;
     // 1. An open trip, the one with the most time left first.
     const open = trips
+      .filter(t => allowed(t.crew))
       .map(t => ({ t, fit: tripFits(t, adding, ctx) }))
       .filter(x => x.fit.ok)
       .sort((a, b) => a.fit.minutes - b.fit.minutes);
     if (open.length) { open[0].t.orders.push(...adding); return true; }
     // 2. A new trip on an unused crew.
     const used = usedCrew();
-    const fresh = crews.filter(c => !used.has(c.id)).sort(crewPreference(needsInstaller));
+    const fresh = crews.filter(c => !used.has(c.id) && allowed(c)).sort(crewPreference(needsSkilled));
     for (const crew of fresh) {
       const trip = newTrip(crew);
       if (tripFits(trip, adding, ctx).ok) { trip.orders.push(...adding); trips.push(trip); return true; }
@@ -245,10 +245,21 @@ function packSession({ session, orders = [], groups = [], crews = [], fixed = {}
     return false;
   };
 
+  const biggestFirst = list => [...list].sort((a, b) => b.service_minutes - a.service_minutes);
   for (const group of grouped) {
-    if (place(group)) continue;
+    let rest = group;
+    if (group.some(o => o.requires_installer)) {
+      // On a skilled team together; else at least the DOs that need one. What
+      // is left goes to any team, like every other group.
+      if (place(group, { skilledOnly: true })) continue;
+      const moved = new Set(biggestFirst(group.filter(o => o.requires_installer))
+        .filter(o => place([o], { skilledOnly: true })).map(o => o.id));
+      rest = group.filter(o => !moved.has(o.id));
+      if (!rest.length) continue;
+    }
+    if (place(rest)) continue;
     // Split: biggest jobs first, each on its own; the rest stay nearby where possible.
-    for (const o of [...group].sort((a, b) => b.service_minutes - a.service_minutes)) {
+    for (const o of biggestFirst(rest)) {
       if (!place([o])) leftovers.push({ order_id: o.id, code: leftoverReason(o, crews, ctx), detail: null });
     }
   }
@@ -311,6 +322,22 @@ function placeOnFreeCrews({ session, orders = [], freeCrews = [], warehouse = nu
   return { trips, unplaced };
 }
 
+/**
+ * DOs that need a skilled driver but ended up on a team without one that session.
+ * @param {Array<{session, crew_id, order_ids}>} trips
+ * @param {Array<{id, requires_installer}>} orders
+ * @param {Record<string, Array<{id, has_skilled}>>} crewsBySession
+ * @returns {Array<{order_id, session, crew_id}>}
+ */
+function skillWarnings(trips, orders, crewsBySession) {
+  const needs = new Set(orders.filter(o => o.requires_installer).map(o => o.id));
+  return trips.flatMap(t => {
+    const crew = (crewsBySession[t.session] ?? []).find(c => c.id === t.crew_id);
+    if (crew?.has_skilled) return [];
+    return t.order_ids.filter(id => needs.has(id)).map(id => ({ order_id: id, session: t.session, crew_id: t.crew_id }));
+  });
+}
+
 // ------------------------------------------------------------------ B.2 negotiation
 
 /**
@@ -359,6 +386,7 @@ module.exports = {
   tripFits,
   packSession,
   placeOnFreeCrews,
+  skillWarnings,
   dropForRoute,
   groupByStraightLine,
 };
