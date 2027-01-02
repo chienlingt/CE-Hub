@@ -52,7 +52,7 @@ async function checkAppointment(orderId, { db = prisma, now = new Date() } = {})
 
   const settings = await getSchedulerSettings();
   const [truckRows, teams, blockoffs, slots, booked, buildings, coords] = await Promise.all([
-    db.trucks.findMany({ select: { id: true, tone: true, length_cm: true, width_cm: true, height_cm: true } }),
+    db.trucks.findMany({ select: { id: true, tone: true, plate_no: true, length_cm: true, width_cm: true, height_cm: true } }),
     loadCrews(db),
     loadRows(db, { from: date, to: date }),
     db.time_slots.findMany({
@@ -66,7 +66,7 @@ async function checkAppointment(orderId, { db = prisma, now = new Date() } = {})
 
   const building = order.buildings
     ?? spec.matchBuilding([order.delivery_address, order.delivery_postcode].filter(Boolean).join(', '), buildings);
-  const trucks = truckRows.map(t => ({ id: t.id, tone: t.tone, volume_cm3: spec.boxCm3(t.length_cm, t.width_cm, t.height_cm) }));
+  const trucks = truckRows.map(t => ({ id: t.id, tone: t.tone, plate_no: t.plate_no, volume_cm3: spec.boxCm3(t.length_cm, t.width_cm, t.height_cm) }));
 
   // The DO was ingested as 'requested' already, so it is in the booked list:
   // count everyone else, then add this DO as the job.
@@ -91,6 +91,7 @@ async function checkAppointment(orderId, { db = prisma, now = new Date() } = {})
 
   const verdict = spec.appointmentVerdict({
     date, window, addressLocated: Boolean(coords), firstBookableDate: dateRange(now, 1).first,
+    address: routing.getOrderAddress(order) || '',
   });
   return { ...verdict, date, session, checked_at: checkedAt };
 }

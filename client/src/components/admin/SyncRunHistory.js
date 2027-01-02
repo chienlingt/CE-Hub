@@ -22,7 +22,9 @@ const SKIPPED = { already_exists: 'CE Hub already has this order.', no_longer_el
 function explain(item, status) {
   if (item.outcome === 'failed') {
     const why = WHY_FAILED[item.code] || (item.retryable ? 'There was a temporary connection problem.' : 'Some of the details were missing or not valid.');
-    if (!item.retryable) return why;
+    // The server's own message names the line, value or order at fault.
+    const exact = item.message || item.reason;
+    if (!item.retryable) return exact ? `${why} ${exact}` : why;
     return why + (status === 'retry_wait' ? ' CE Hub will try again.' : ' CE Hub has stopped trying.');
   }
   if (item.outcome === 'skipped') return SKIPPED[item.reason] || 'Nothing needed to be saved.';

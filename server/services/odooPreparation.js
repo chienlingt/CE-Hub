@@ -19,28 +19,29 @@ function normalizeProductType(value) {
 function normalizePreparation(lines, ready = false) {
   if (!Array.isArray(lines) || !lines.length) throw preparationError('At least one Odoo order line is required.');
   const ids = new Set(), serials = new Set();
-  return lines.map(line => {
+  return lines.map((line, index) => {
     const id = line.order_line_id, quantity = line.product_uom_qty ?? line.quantity;
-    if (!Number.isInteger(id) || id <= 0 || ids.has(id)) throw preparationError('Each Odoo line must have a distinct positive order_line_id (stock.move.id).');
+    if (!Number.isInteger(id) || id <= 0 || ids.has(id)) throw preparationError(`Each Odoo line must have a distinct positive order_line_id (stock.move.id). Line ${index + 1} (${line.product_name || 'no product name'}) has ${JSON.stringify(id) ?? 'none'}${ids.has(id) ? ', already used by an earlier line' : ''}.`);
     ids.add(id);
-    if (!Number.isInteger(quantity) || quantity <= 0) throw preparationError(`Line ${id}: required quantity must be a positive integer.`);
+    const label = typeof line.product_name === 'string' && line.product_name.trim() ? `Line ${id} "${line.product_name.trim()}"` : `Line ${id}`;
+    if (!Number.isInteger(quantity) || quantity <= 0) throw preparationError(`${label}: required quantity must be a positive integer (received ${JSON.stringify(quantity) ?? 'nothing'}).`);
     if (typeof line.product_name !== 'string' || !line.product_name.trim()) throw preparationError(`Line ${id}: product_name is required.`);
     const prepared = line.prepared_quantity ?? null;
-    if (prepared !== null && (!Number.isInteger(prepared) || prepared < 0 || prepared > quantity)) throw preparationError(`Line ${id}: invalid prepared_quantity.`);
+    if (prepared !== null && (!Number.isInteger(prepared) || prepared < 0 || prepared > quantity)) throw preparationError(`${label}: invalid prepared_quantity ${JSON.stringify(prepared)}; it must be a whole number from 0 to ${quantity}.`);
     const values = line.serial_numbers ?? line.assigned_serials ?? (line.serial_number ? [line.serial_number] : []);
-    if (!Array.isArray(values) || values.some(value => typeof value !== 'string' || !value.trim())) throw preparationError(`Line ${id}: serial_numbers must be a list of non-empty strings.`);
+    if (!Array.isArray(values) || values.some(value => typeof value !== 'string' || !value.trim())) throw preparationError(`${label}: serial_numbers must be a list of non-empty strings.`);
     const assigned = values.map(value => value.trim());
-    if (line.serial_number && assigned[0] !== line.serial_number.trim()) throw preparationError(`Line ${id}: legacy serial_number conflicts with serial_numbers.`);
-    if (assigned.length > quantity || (prepared !== null && assigned.length > prepared)) throw preparationError(`Line ${id}: serial count exceeds the prepared/required quantity.`);
+    if (line.serial_number && assigned[0] !== line.serial_number.trim()) throw preparationError(`${label}: legacy serial_number conflicts with serial_numbers.`);
+    if (assigned.length > quantity || (prepared !== null && assigned.length > prepared)) throw preparationError(`${label}: serial count ${assigned.length} exceeds the prepared/required quantity (${prepared ?? quantity}).`);
     const tracking = line.tracking || 'serial';
-    if (!['serial', 'none'].includes(tracking)) throw preparationError(`Line ${id}: tracking must be serial or none; lot/batch handling requires a separate agreed contract.`);
-    if (tracking === 'none' && assigned.length) throw preparationError(`Line ${id}: a non-serial-tracked line must not contain serial assignments.`);
+    if (!['serial', 'none'].includes(tracking)) throw preparationError(`${label}: tracking must be serial or none (received ${JSON.stringify(tracking)}); lot/batch handling requires a separate agreed contract.`);
+    if (tracking === 'none' && assigned.length) throw preparationError(`${label}: a non-serial-tracked line must not contain serial assignments.`);
     assigned.forEach(serial => {
       const key = serial.toLowerCase();
       if (serials.has(key)) throw preparationError(`Serial "${serial}" is duplicated in this DOO.`, 'SERIAL_DUPLICATE');
       serials.add(key);
     });
-    if (ready && (prepared !== quantity || (tracking === 'serial' && assigned.length !== prepared))) throw preparationError(`Line ${id}: DOO Ready requires the full required quantity to be prepared and all serial-tracked units assigned.`);
+    if (ready && (prepared !== quantity || (tracking === 'serial' && assigned.length !== prepared))) throw preparationError(`Line ${id}: DOO Ready requires the full required quantity to be prepared and all serial-tracked units assigned (required ${quantity}, prepared ${prepared ?? 'none'}, serials ${assigned.length}).`);
     const productType = normalizeProductType(line.product_type);
     return { odoo_line_id: id, odoo_line_model: ODOO_LINE_MODEL, odoo_product_name: line.product_name.trim(), quantity,
       prepared_quantity: prepared, serial_tracking: tracking, assigned_serials: assigned,

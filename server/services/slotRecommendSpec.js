@@ -22,8 +22,8 @@
 // Then ranking: earliest date, most nearby DOs (road km <= nearby_km), most room.
 
 const { APPOINTMENT_SESSIONS, sessionForWindow } = require('./odooAppointmentSessions');
-const { truckBlock } = require('./fleetAvailabilitySpec');
-const { crewsForSession } = require('./crewSpec');
+const { truckBlock, teamBlock } = require('./fleetAvailabilitySpec');
+const { crewStatus, crewsForSession } = require('./crewSpec');
 
 const SESSIONS = Object.keys(APPOINTMENT_SESSIONS);
 const SESSION_LABELS = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' };
@@ -99,6 +99,38 @@ function boxCm3(l, w, h) {
 function sessionMinutes(session) {
   const [start, end] = APPOINTMENT_SESSIONS[session];
   return clockToMinutes(end) - clockToMinutes(start);
+}
+
+// ------------------------------------------------------------------ why not
+
+const m3 = (cm3) => `${(cm3 / 1e6).toFixed(1)} m³`;
+
+/** "leave: Ali", "maintenance" — what a block-off row says. */
+const blockText = (row) => {
+  const why = String(row?.reason ?? 'blocked off').replace(/_/g, ' ');
+  return row?.staff?.name ? `${row.staff.name} on ${why}` : why;
+};
+
+/** One line per delivery team saying why none can work the session. */
+function teamsOutDetail(teams, date, session, blockoffs) {
+  const lines = teams.filter(t => t.kind !== 'installer').map((t, i) => {
+    const { reason } = crewStatus(t, date, session, blockoffs);
+    const why = {
+      TEAM_INACTIVE: 'set inactive',
+      NO_TRUCK: 'no truck assigned',
+      TEAM_BLOCKED: blockText(teamBlock(t, date, session, blockoffs)),
+      TRUCK_BLOCKED: `truck ${blockText(truckBlock(t.truck, date, session, blockoffs))}`,
+    }[reason];
+    // Teams are only named by their type, so say which lorry or driver is meant.
+    const who = t.truck?.plate_no ?? t.members?.find(m => m.role === 'Driver')?.name ?? `Team ${i + 1}`;
+    return `${who}: ${why}`;
+  });
+  return lines.length ? lines.join(', ') : 'No delivery team is set up';
+}
+
+function trucksOutDetail(trucks, date, session, blockoffs) {
+  if (!trucks.length) return 'No truck is set up';
+  return trucks.map((t, i) => `${t.plate_no ?? `Truck ${i + 1}`}: ${blockText(truckBlock(t, date, session, blockoffs))}`).join(', ');
 }
 
 // ------------------------------------------------------------------ booked DOs
@@ -241,7 +273,7 @@ function accessFits(building, session, minutes) {
     ok,
     checked: true,
     detail: ok ? null
-      : `Building open ${building.access_time_window_start ?? '…'}–${building.access_time_window_end ?? '…'}; a ${minutes}-min visit does not fit ${minutesToClock(ws)}–${minutesToClock(we)}`,
+      : `${building.building_name ? `${building.building_name} is` : 'Building'} open ${building.access_time_window_start ?? '…'}–${building.access_time_window_end ?? '…'}; a ${minutes}-min visit does not fit ${minutesToClock(ws)}–${minutesToClock(we)}`,
   };
 }
 
@@ -309,7 +341,7 @@ function evaluateWindows({
       const skilledTeams = deliveryTeams.filter(t => t.has_skilled);
 
       if (deliveryTeams.length) pass(CHECK.TEAM, `${deliveryTeams.length} free`);
-      else fail(CHECK.TEAM, 'Every delivery team is blocked off or has no free truck');
+      else fail(CHECK.TEAM, teamsOutDetail(teams, date, session, blockoffs));
 
       // A warning only: any team can still take the DO.
       if (job.requires_installer && deliveryTeams.length) {
@@ -318,7 +350,7 @@ function evaluateWindows({
       }
 
       if (freeTrucks.length) pass(CHECK.TRUCK, `${freeTrucks.length} free`);
-      else fail(CHECK.TRUCK, 'Every truck is blocked off');
+      else fail(CHECK.TRUCK, trucksOutDetail(trucks, date, session, blockoffs));
 
       // 7. Truck load: preliminary, across the free fleet. Unknown volumes are skipped.
       const volumes = freeTrucks.map(t => t.volume_cm3).filter(v => Number.isFinite(v) && v > 0);
@@ -330,8 +362,8 @@ function evaluateWindows({
       } else {
         const fleet = volumes.reduce((s, v) => s + v, 0);
         const used = booked.reduce((s, b) => s + (Number.isFinite(b.volume_cm3) ? b.volume_cm3 : 0), 0);
-        if (job.volume_cm3 > Math.max(...volumes)) fail(CHECK.TRUCK_LOAD, 'Larger than any free truck');
-        else if (used + job.volume_cm3 > fleet) fail(CHECK.TRUCK_LOAD, `${Math.round(((used) / fleet) * 100)}% of free truck space already booked`);
+        if (job.volume_cm3 > Math.max(...volumes)) fail(CHECK.TRUCK_LOAD, `This DO is ${m3(job.volume_cm3)}; the largest free truck holds ${m3(Math.max(...volumes))}`);
+        else if (used + job.volume_cm3 > fleet) fail(CHECK.TRUCK_LOAD, `This DO is ${m3(job.volume_cm3)}; only ${m3(Math.max(0, fleet - used))} of ${m3(fleet)} free truck space is left`);
         else pass(CHECK.TRUCK_LOAD, `${Math.round(((used + job.volume_cm3) / fleet) * 100)}% of free truck space`);
       }
 
@@ -342,7 +374,8 @@ function evaluateWindows({
       if (job.service_minutes > length + grace) {
         fail(CHECK.VISIT_LENGTH, `A ${job.service_minutes}-min visit is longer than the ${length}-min session`);
       } else if (deliveryTeams.length && demand > supply) {
-        fail(CHECK.SERVICE_TIME, `${demand} min of work for ${supply} team-min`);
+        fail(CHECK.SERVICE_TIME, `This DO needs ${job.service_minutes} min and ${booked.length} booked DOs need ${demand - job.service_minutes} min; `
+          + `${deliveryTeams.length} free team${deliveryTeams.length > 1 ? 's have' : ' has'} ${supply} min`);
       } else {
         pass(CHECK.SERVICE_TIME, deliveryTeams.length ? `${demand} of ${supply} team-min` : null);
       }
@@ -458,11 +491,14 @@ const DATA_FAILURES = new Set(['address_located', 'check_error', 'no_request']);
  * @param {string} args.firstBookableDate availabilityService.dateRange(now).first
  * @returns {{pass: boolean, action: 'confirm'|'reject'|'hold', failed: {code, label, detail}[]}}
  */
-function appointmentVerdict({ date, window, addressLocated, firstBookableDate }) {
+function appointmentVerdict({ date, window, addressLocated, firstBookableDate, address }) {
   const failed = [];
   const add = (code, detail = null) => failed.push({ code, label: CHECK_LABELS[code], detail });
-  if (firstBookableDate && date < firstBookableDate) add(CHECK.BOOKING_CUTOFF, `Earliest bookable date is ${firstBookableDate}`);
-  if (!addressLocated) add(CHECK.ADDRESS_LOCATED);
+  if (firstBookableDate && date < firstBookableDate) add(CHECK.BOOKING_CUTOFF, `${date} was requested; the earliest bookable date is ${firstBookableDate}`);
+  if (!addressLocated && address === undefined) add(CHECK.ADDRESS_LOCATED);
+  else if (!addressLocated) {
+    add(CHECK.ADDRESS_LOCATED, address ? `No map location for "${address}"; check the address` : 'The DO has no delivery address');
+  }
   if (!window) add(CHECK.SESSION_OPEN, 'Requested session is not a delivery session');
   else for (const code of window.failed) add(code, window.checks[code]?.detail ?? null);
   return { pass: failed.length === 0, action: verdictAction(failed), failed };

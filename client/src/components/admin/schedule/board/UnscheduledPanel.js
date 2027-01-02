@@ -15,11 +15,14 @@ function Entry({ entry, canDrag, onSuggest, onConfirmAppointment, onRejectAppoin
   const { canEdit } = useBoard();
   const { block, reason, suggestions, held, deferral } = entry;
   return (
-    <li className="min-w-0">
+    <li className={`min-w-0 ${reason.detail ? 'col-span-2' : ''}`}>
       <DoBlock block={block} canDrag={canDrag && !held} width="w-full" />
       <p className={`mt-0.5 truncate text-[11px] ${REASON_TONE[reason.tone]}`} title={reason.title || reason.text}>
         {reason.tone === 'rejected' ? '✕ ' : ''}{reason.text}
       </p>
+      {reason.detail && (
+        <p className="break-words text-[11px] text-gray-600">{reason.detail}</p>
+      )}
       {deferral?.text && (
         <p className="truncate text-[11px] text-amber-700" title={deferral.detail ? `${deferral.text}\n${deferral.detail}` : deferral.text}>
           {deferral.text}

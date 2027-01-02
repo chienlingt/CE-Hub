@@ -40,8 +40,8 @@ function normalizeAppointment(appointment) {
   if (!appointment || typeof appointment !== 'object' || Array.isArray(appointment)) throw invalid('appointment is required.');
   const { request_ref, requested_date, requested_session, requirements, delivery_document } = appointment;
   if (typeof request_ref !== 'string' || !request_ref.trim() || request_ref.length > 100) throw invalid('appointment.request_ref must be a non-empty string (max 100).');
-  if (!isCalendarDate(requested_date)) throw invalid('appointment.requested_date must be a YYYY-MM-DD date.');
-  if (!APPOINTMENT_SESSIONS[requested_session]) throw invalid(`appointment.requested_session must be one of ${Object.keys(APPOINTMENT_SESSIONS).join(', ')}.`);
+  if (!isCalendarDate(requested_date)) throw invalid(`appointment.requested_date must be a YYYY-MM-DD date (received ${JSON.stringify(requested_date) ?? 'nothing'}).`);
+  if (!APPOINTMENT_SESSIONS[requested_session]) throw invalid(`appointment.requested_session must be one of ${Object.keys(APPOINTMENT_SESSIONS).join(', ')} (received ${JSON.stringify(requested_session) ?? 'nothing'}).`);
   if (requirements != null && (typeof requirements !== 'object' || Array.isArray(requirements))) throw invalid('appointment.requirements must be an object.');
   if (!optionalText(delivery_document, 30)) throw invalid('appointment.delivery_document must be a string (max 30).');
   return {
@@ -129,6 +129,13 @@ async function requestAppointment(payload) {
 
     if (existing && existing.appointment_request_ref === appointment.request_ref) {
       const incoming = normalizePreparation(payload.order_lines, payload.doo_ready ?? existing.doo_ready);
+      const differs = [
+        existing.odoo_picking_id !== payload.id && 'picking id',
+        existing.requested_appointment_date !== appointment.requested_date && `date (${existing.requested_appointment_date} before, ${appointment.requested_date} now)`,
+        existing.requested_appointment_session !== appointment.requested_session && `session (${existing.requested_appointment_session} before, ${appointment.requested_session} now)`,
+        hash(existing.appointment_requirements ?? null) !== hash(appointment.requirements ?? null) && 'requirements',
+        (existing.delivery_document_requirement || null) !== appointment.delivery_document && 'delivery document',
+      ].filter(Boolean);
       const unchanged = existing.odoo_picking_id === payload.id
         && existing.requested_appointment_date === appointment.requested_date
         && existing.requested_appointment_session === appointment.requested_session
@@ -141,7 +148,7 @@ async function requestAppointment(payload) {
             && old.odoo_product_name === line.odoo_product_name && old.serial_tracking === line.serial_tracking
             && hash(unitsFor(old).map(unit => unit.assigned_serial).filter(Boolean)) === hash(line.assigned_serials);
         });
-      if (!unchanged) throw preparationError('request_ref was already used with different appointment or item data. Use a new reference after the controlled edit workflow.', 'REQUEST_REFERENCE_CONFLICT', 409);
+      if (!unchanged) throw preparationError(`request_ref was already used with different appointment or item data. Changed: ${differs.join(', ') || 'order lines (items, quantities or serials)'}. Use a new reference after the controlled edit workflow.`, 'REQUEST_REFERENCE_CONFLICT', 409);
       if (payload.doo_ready !== undefined && payload.doo_ready !== existing.doo_ready) throw preparationError('DOO readiness changed; send the controlled readiness update separately.', 'REQUEST_REFERENCE_CONFLICT', 409);
       const headerFields = { delivery_address: 'delivery_address', delivery_city: 'delivery_city', delivery_state_name: 'delivery_state', delivery_zip: 'delivery_postcode', delivery_remarks: 'delivery_remarks', salesperson_name: 'salesperson_name', salesperson_phone: 'salesperson_phone', sales_order_name: 'odoo_sales_ref' };
       const contactFields = { partner_name: 'full_name', partner_email: 'email', partner_phone: 'phone' };

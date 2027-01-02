@@ -111,6 +111,7 @@ export default function SyncMonitor() {
               {open === row.do_ref && <tr><td colSpan={6} className="bg-gray-50 px-4 py-4"><div className="space-y-2 text-xs text-gray-600">
                 {row.preview_only && <p className="text-violet-700">Demo row. Nothing is sent to Odoo.</p>}
                 <p><b className="text-gray-900">What happened:</b> {HAPPENED[row.sync_status] || HAPPENED.accepted}{row.sync_status === 'failed' && ' ' + (WHY_FAILED[row.code] || 'Some of the details were missing or not valid.')}</p>
+                {row.sync_status === 'failed' && row.reason && <p className="break-words text-red-700"><b>Exact problem:</b> {row.reason}</p>}
                 <p><b className="text-gray-900">What to do:</b> {whatToDo(row)}</p>
                 {row.review_note && <p>Admin's reason: {row.review_note}</p>}
                 {row.next_retry_at && <p>Next try: {time(row.next_retry_at)}</p>}

@@ -25,6 +25,8 @@ const BASE = `WITH events AS (
     COALESCE(latest.updated_at, o.updated_at, o.created_at) AS activity_at,
     CASE WHEN latest.outcome = 'failed' AND latest.retryable AND latest.run_status IN ('retry_wait','running') THEN 'retrying'
       WHEN latest.outcome = 'failed' THEN 'failed'
+      -- A new booking is also answered with 202; it is decided on the Board, not in Needs approval.
+      WHEN latest.outcome = 'pending_approval' AND latest.action = 'appointment_requested' THEN 'appointment_requested'
       WHEN latest.outcome = 'pending_approval' AND cr.status = 'approved' THEN 'updated'
       WHEN latest.outcome = 'pending_approval' AND cr.status = 'rejected' THEN 'rejected'
       WHEN latest.outcome = 'pending_approval' THEN 'pending_approval'

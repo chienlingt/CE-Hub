@@ -407,7 +407,7 @@ async function runPlanning({ date, dryRun = false, trigger = 'manual', createdBy
     let leftovers = [
       ...notConfirmed.map(n => ({
         order_id: n.order.id, session: n.session, code: plan.REASON.NOT_CONFIRMED,
-        detail: n.order.appointment_check?.failed?.map(f => f.label).join('; ') || plan.REASON_LABELS.NOT_CONFIRMED,
+        detail: n.order.appointment_check?.failed?.map(f => (f.detail ? `${f.label} (${f.detail})` : f.label)).join('; ') || plan.REASON_LABELS.NOT_CONFIRMED,
       })),
       ...sessionPlans.flatMap(p => p.result.leftovers.map(l => ({ ...l, session: p.session }))),
     ];

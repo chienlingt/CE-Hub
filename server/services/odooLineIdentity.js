@@ -8,7 +8,7 @@ function identityError(message, code, status = 409) {
 
 function assertIncomingLineIdentity(payload) {
   if (payload?.order_line_model !== ODOO_LINE_MODEL) {
-    throw identityError('order_line_model must be stock.move; order_line_id must be the Delivery Order stock.move.id, not a Sales Order line or serial move-line ID.', 'ODOO_LINE_MODEL_REQUIRED', 400);
+    throw identityError(`order_line_model must be stock.move (received ${JSON.stringify(payload?.order_line_model) ?? 'nothing'}); order_line_id must be the Delivery Order stock.move.id, not a Sales Order line or serial move-line ID.`, 'ODOO_LINE_MODEL_REQUIRED', 400);
   }
 }
 

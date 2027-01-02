@@ -104,9 +104,9 @@ async function ingestOrder(payload, db, { createOnly = false, approvedChange = f
 
   const existing = await db.orders.findFirst({ where: { odoo_order_ref }, ...(approvedChange ? { include: { order_products: true, customers: true } } : {}) });
   if (existing && createOnly) return { success: true, action: 'skipped', reason: 'already_exists', order_id: existing.id };
-  if (!Number.isInteger(payload.id) || payload.id <= 0) throw preparationError('A positive Odoo stock.picking id is required.');
+  if (!Number.isInteger(payload.id) || payload.id <= 0) throw preparationError(`A positive Odoo stock.picking id is required (received ${JSON.stringify(payload.id) ?? 'nothing'}).`);
   if (payload.doo_ready !== undefined && typeof payload.doo_ready !== 'boolean') throw preparationError('doo_ready must be a boolean.');
-  if (existing?.odoo_picking_id != null && existing.odoo_picking_id !== payload.id) throw preparationError('DO reference does not match its Odoo picking id.', 'ODOO_REFERENCE_MISMATCH', 409);
+  if (existing?.odoo_picking_id != null && existing.odoo_picking_id !== payload.id) throw preparationError(`DO reference does not match its Odoo picking id: ${odoo_order_ref} is picking ${existing.odoo_picking_id} in CE Hub, but Odoo sent ${payload.id}.`, 'ODOO_REFERENCE_MISMATCH', 409);
   const ready = payload.doo_ready ?? existing?.doo_ready ?? false;
   const preparation = normalizePreparation(order_lines, ready);
 
@@ -256,9 +256,15 @@ async function assertNoSerialConflicts(db, lines, orderId = null) {
   const others = await db.order_products.findMany({ where: {
     ...(orderId ? { order_id: { not: orderId } } : {}),
     orders: { order_status: { notIn: ['Delivered', 'Completed', 'Cancelled', 'Failed'] } },
-  } });
-  if (others.some(line => unitsFor(line).some(unit => ['assigned_serial', 'loaded_serial', 'unloaded_serial'].some(field => unit[field] && wanted.has(unit[field].trim().toLowerCase()))))) {
-    throw preparationError('An assigned serial is already used by another active DOO.', 'SERIAL_DUPLICATE', 409);
+  }, include: { orders: { select: { odoo_order_ref: true } } } });
+  for (const line of others) {
+    for (const unit of unitsFor(line)) {
+      const serial = ['assigned_serial', 'loaded_serial', 'unloaded_serial'].map(field => unit[field]).find(value => value && wanted.has(value.trim().toLowerCase()));
+      if (serial) {
+        const holder = line.orders?.odoo_order_ref;
+        throw preparationError(`An assigned serial is already used by another active DOO: "${serial}"${holder ? ` is on ${holder}` : ''}.`, 'SERIAL_DUPLICATE', 409);
+      }
+    }
   }
 }
 

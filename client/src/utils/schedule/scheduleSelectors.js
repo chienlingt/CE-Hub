@@ -790,6 +790,7 @@ export function appointmentHold(order) {
         ? `Appointment on hold: ${failed.map(f => f.label).join('; ')}`
         : 'Appointment awaiting confirmation',
       title: failed.map(f => (f.detail ? `${f.label} — ${f.detail}` : f.label)).join('\n') || null,
+      detail: failed.map(f => f.detail).filter(Boolean).join(' · ') || null,
     };
   }
   if (order.appointmentStatus === 'rejected') {
@@ -797,6 +798,7 @@ export function appointmentHold(order) {
       kind: 'rejected',
       text: 'Appointment rejected — waiting for Odoo to book another session',
       title: order.appointmentMessage ?? null,
+      detail: order.appointmentMessage ?? null,
     };
   }
   return null;
@@ -826,7 +828,7 @@ export function selectUnscheduledPanel(state, cache = {}) {
     if (hold) {
       return {
         block,
-        reason: { tone: hold.kind, text: hold.text, title: hold.title },
+        reason: { tone: hold.kind, text: hold.text, title: hold.title, detail: hold.detail },
         suggestions,
         held: hold.kind === 'held',
         deferral: null,
